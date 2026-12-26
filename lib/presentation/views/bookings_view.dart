@@ -954,7 +954,7 @@ class _FormularioNuevaCita extends StatelessWidget {
                       ],
                     ),
                   )
-                else if (!ocupado &&
+                else if (vm.disponibilidadVerificada &&
                     vm.profesionalSeleccionado != null &&
                     vm.fechaSeleccionada != null &&
                     vm.horaSeleccionada != null)

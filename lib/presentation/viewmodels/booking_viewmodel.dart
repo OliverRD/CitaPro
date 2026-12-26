@@ -26,6 +26,10 @@ class BookingViewModel extends ChangeNotifier {
   bool profesionalOcupado = false;
   bool isValidando = false;
 
+  // true solo si el servidor confirmó que el horario elegido está libre
+  bool disponibilidadVerificada = false;
+  int _validacionActual = 0;
+
   Future<void> cargarMisCitas() async {
     isLoading = true;
     error = null;
@@ -85,6 +89,7 @@ class BookingViewModel extends ChangeNotifier {
   Future<void> cargarServicios(int idNegocio) async {
     isLoadingServicios = true;
     serviciosSeleccionados.clear();
+    validarDisponibilidad();
     notifyListeners();
 
     try {
@@ -105,6 +110,7 @@ class BookingViewModel extends ChangeNotifier {
   Future<void> cargarProfesionales(int idNegocio) async {
     isLoadingProfesionales = true;
     profesionalSeleccionado = null;
+    validarDisponibilidad();
     notifyListeners();
 
     try {
@@ -130,6 +136,7 @@ class BookingViewModel extends ChangeNotifier {
       serviciosSeleccionados.add(servicio);
     }
     notifyListeners();
+    validarDisponibilidad(); // cambia la duración total
   }
 
   double get totalCalculado => serviciosSeleccionados.fold(
@@ -160,38 +167,47 @@ class BookingViewModel extends ChangeNotifier {
     validarDisponibilidad();
   }
 
-  Future<void> validarDisponibilidad() async {
-    if (profesionalSeleccionado == null ||
-        fechaSeleccionada == null ||
-        horaSeleccionada == null)
-      return;
+  String get _fechaStr => fechaSeleccionada!.toIso8601String().substring(0, 10);
 
-    isValidando = true;
+  String get _horaStr =>
+      '${horaSeleccionada!.hour.toString().padLeft(2, '0')}:'
+      '${horaSeleccionada!.minute.toString().padLeft(2, '0')}:00';
+
+  Future<void> validarDisponibilidad() async {
+    // Descarta la respuesta de cualquier validación anterior aún en curso
+    final validacion = ++_validacionActual;
+    disponibilidadVerificada = false;
     profesionalOcupado = false;
+    errorFormulario = null;
+    isValidando =
+        serviciosSeleccionados.isNotEmpty &&
+        profesionalSeleccionado != null &&
+        fechaSeleccionada != null &&
+        horaSeleccionada != null;
     notifyListeners();
+    if (!isValidando) return;
 
     try {
-      final fechaStr = fechaSeleccionada!.toIso8601String().substring(0, 10);
-      final horaStr =
-          '${horaSeleccionada!.hour.toString().padLeft(2, '0')}:'
-          '${horaSeleccionada!.minute.toString().padLeft(2, '0')}:00';
-      final idProfesional = profesionalSeleccionado!['id_profesional'] as int;
-
-      final res = await _supabase
-          .from('citas')
-          .select('id_cita')
-          .eq('id_profesional', idProfesional)
-          .eq('fecha_cita', fechaStr)
-          .eq('hora', horaStr)
-          .not('estado', 'in', '("cancelada","rechazada")');
-
-      profesionalOcupado = (res as List).isNotEmpty;
+      final libre = await _supabase.rpc<bool>(
+        'profesional_disponible',
+        params: {
+          'p_id_profesional': profesionalSeleccionado!['id_profesional'],
+          'p_fecha': _fechaStr,
+          'p_hora': _horaStr,
+          'p_duracion': duracionTotal,
+        },
+      );
+      if (validacion != _validacionActual) return;
+      disponibilidadVerificada = libre;
+      profesionalOcupado = !libre;
     } catch (e) {
-      print('Error validando disponibilidad: $e');
-    } finally {
-      isValidando = false;
-      notifyListeners();
+      if (validacion != _validacionActual) return;
+      errorFormulario =
+          'No se pudo comprobar el horario. Vuelve a seleccionar la hora.';
+      debugPrint('Error validando disponibilidad: $e');
     }
+    isValidando = false;
+    notifyListeners();
   }
 
   bool get formularioValido =>
@@ -199,59 +215,35 @@ class BookingViewModel extends ChangeNotifier {
       profesionalSeleccionado != null &&
       fechaSeleccionada != null &&
       horaSeleccionada != null &&
-      !profesionalOcupado;
+      disponibilidadVerificada;
 
   // Cambiado de bool a Booking? para capturar los datos antes de eliminarlos del formulario
   Future<Booking?> guardarCita(int idNegocio, String nombreNegocio) async {
-    if (!formularioValido) return null;
+    if (!formularioValido || isGuardando) return null;
 
     isGuardando = true;
     errorFormulario = null;
     notifyListeners();
 
     try {
-      final user = _supabase.auth.currentUser;
-      if (user == null) throw Exception('No hay sesión activa');
-
-      final usuarioRes = await _supabase
-          .from('usuarios')
-          .select('id_usuario')
-          .eq('auth_id', user.id)
-          .single();
-      final idUsuario = usuarioRes['id_usuario'] as int;
-
-      final fechaStr = fechaSeleccionada!.toIso8601String().substring(0, 10);
-      final horaStr =
-          '${horaSeleccionada!.hour.toString().padLeft(2, '0')}:'
-          '${horaSeleccionada!.minute.toString().padLeft(2, '0')}:00';
+      final fechaStr = _fechaStr;
+      final horaStr = _horaStr;
       final idProfesional = profesionalSeleccionado!['id_profesional'] as int;
 
-      // INSERT en citas con el total sumado
-      final citaRes = await _supabase
-          .from('citas')
-          .insert({
-            'id_userCliente': idUsuario,
-            'id_negocio': idNegocio,
-            'id_profesional': idProfesional,
-            'fecha_cita': fechaStr,
-            'hora': horaStr,
-            'total': totalCalculado,
-            'estado': 'pendiente',
-          })
-          .select('id_cita')
-          .single();
-
-      final idCita = citaRes['id_cita'] as int;
-
-      // INSERT en detalle_cita — uno por cada servicio seleccionado
-      for (final servicio in serviciosSeleccionados) {
-        await _supabase.from('detalle_cita').insert({
-          'id_cita': idCita,
-          'id_servicio': servicio['id_servicio'] as int,
-          'cantidad': 1,
-          'precio': (servicio['precio'] as num).toDouble(),
-        });
-      }
+      // El servidor comprueba el hueco, calcula el total y guarda la cita con
+      // sus servicios en una sola transacción.
+      final cita = await _supabase.rpc<Map<String, dynamic>>(
+        'crear_cita',
+        params: {
+          'p_id_negocio': idNegocio,
+          'p_id_profesional': idProfesional,
+          'p_fecha': fechaStr,
+          'p_hora': horaStr,
+          'p_servicios': serviciosSeleccionados
+              .map((s) => s['id_servicio'])
+              .toList(),
+        },
+      );
 
       final nuevaCitaResp = Booking(
         businessName: nombreNegocio,
@@ -259,20 +251,32 @@ class BookingViewModel extends ChangeNotifier {
         date: fechaStr,
         time: horaStr.substring(0, 5), // Format HH:MM
         status: 'pendiente',
-        idCita: idCita,
+        idCita: cita['id_cita'] as int,
         idNegocio: idNegocio,
         idServicio: serviciosSeleccionados.first['id_servicio'] as int, // Assuming idServicio is required and taking the first one
         idProfesional: idProfesional,
         nombreProfesional: profesionalSeleccionado!['usuarios']['nombreUser'] as String,
-        total: totalCalculado,
+        total: (cita['total'] as num).toDouble(),
       );
 
       _limpiarFormulario();
       await cargarMisCitas();
       
       return nuevaCitaResp; 
+    } on PostgrestException catch (e) {
+      // CP001: otro cliente ocupó el horario; CPxxx: mensajes de crear_cita
+      final esDeReserva = e.code?.startsWith('CP') ?? false;
+      if (e.code == 'CP001') {
+        profesionalOcupado = true;
+        disponibilidadVerificada = false;
+      }
+      errorFormulario = esDeReserva
+          ? e.message
+          : 'No se pudo guardar la cita. Inténtalo de nuevo.';
+      debugPrint('Error guardando cita: $e');
+      return null;
     } catch (e) {
-      errorFormulario = 'Error al guardar la cita: $e';
+      errorFormulario = 'No se pudo guardar la cita. Inténtalo de nuevo.';
       print('Error guardando cita: $e');
       return null;
     } finally {
@@ -314,5 +318,6 @@ class BookingViewModel extends ChangeNotifier {
     horaSeleccionada = null;
     errorFormulario = null;
     profesionalOcupado = false;
+    disponibilidadVerificada = false;
   }
 }
