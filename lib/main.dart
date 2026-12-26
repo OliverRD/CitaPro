@@ -17,7 +17,7 @@ void main() async {
 
   await Supabase.initialize(
     url: 'https://guhnpoxdtgdriqihpsfl.supabase.co',
-    anonKey:
+    publishableKey:
         'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd1aG5wb3hkdGdkcmlxaWhwc2ZsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE0ODI2ODYsImV4cCI6MjA5NzA1ODY4Nn0.T82orVzjDTAGJYbF6KkXMlm__nBf0xGJMv7pNo7zZ_U',
   );
 

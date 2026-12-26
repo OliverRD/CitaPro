@@ -144,7 +144,12 @@ class _HistoryViewState extends State<HistoryView> {
       buffer.writeln('----------------------------------');
     }
 
-    Share.share(buffer.toString(), subject: 'Reporte Historial CitaPro');
+    SharePlus.instance.share(
+      ShareParams(
+        text: buffer.toString(),
+        subject: 'Reporte Historial CitaPro',
+      ),
+    );
   }
 
   Future<void> _eliminarCita(dynamic idCita, int index) async {
