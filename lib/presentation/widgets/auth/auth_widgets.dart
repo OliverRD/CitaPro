@@ -193,6 +193,8 @@ class LabeledField extends StatelessWidget {
 
 /// Campo de contraseña con botón para mostrarla.
 class PasswordField extends StatefulWidget {
+  final String label;
+  final TextInputAction textInputAction;
   final TextEditingController controller;
   final bool enabled;
   final bool isNew;
@@ -204,6 +206,8 @@ class PasswordField extends StatefulWidget {
     required this.controller,
     required this.validator,
     this.enabled = true,
+    this.label = 'Contraseña',
+    this.textInputAction = TextInputAction.done,
     this.isNew = false,
     this.onSubmitted,
   });
@@ -218,14 +222,14 @@ class _PasswordFieldState extends State<PasswordField> {
   @override
   Widget build(BuildContext context) {
     return LabeledField(
-      label: 'Contraseña',
+      label: widget.label,
       helper: widget.isNew ? 'Usa al menos 6 caracteres.' : null,
       controller: widget.controller,
       enabled: widget.enabled,
       obscure: _oculta,
       icon: Icons.lock_outline_rounded,
       keyboardType: TextInputType.visiblePassword,
-      textInputAction: TextInputAction.done,
+      textInputAction: widget.textInputAction,
       autofillHints: [
         widget.isNew ? AutofillHints.newPassword : AutofillHints.password,
       ],

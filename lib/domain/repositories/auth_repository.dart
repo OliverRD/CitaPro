@@ -26,4 +26,13 @@ abstract class AuthRepository {
 
   /// Devuelve el perfil, `null` si el usuario cancela, o lanza [AuthFailure].
   Future<Map<String, dynamic>?> signInWithGoogle();
+
+  /// Envía el enlace para crear otra contraseña. No indica si la cuenta existe.
+  Future<void> enviarEnlaceRecuperacion(String email);
+
+  /// Guarda la contraseña tras abrir el enlace y cierra todas las sesiones.
+  Future<void> restablecerContrasena(String nueva);
+
+  /// Cierra la sesión temporal que abre el enlace.
+  Future<void> cancelarRecuperacion();
 }

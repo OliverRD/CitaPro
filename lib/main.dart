@@ -10,6 +10,7 @@ import 'domain/usecases/auth/login_with_google_usecase.dart';
 import 'presentation/viewmodels/login_viewmodel.dart';
 import 'presentation/viewmodels/booking_viewmodel.dart';
 import 'presentation/viewmodels/profile_viewmodel.dart';
+import 'presentation/widgets/auth/recovery_link_handler.dart';
 import 'presentation/views/login_view.dart';
 import 'presentation/views/main_navigation_screen.dart';
 import 'presentation/views/admin_navigationscreen.dart';
@@ -28,6 +29,8 @@ void main() async {
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
+
+  static final _navigatorKey = GlobalKey<NavigatorState>();
 
   @override
   Widget build(BuildContext context) {
@@ -60,14 +63,19 @@ class MyApp extends StatelessWidget {
         // Gestiona las reservas de Barbería El Maestro y Zen Spa Wellness
         ChangeNotifierProvider(create: (context) => BookingViewModel()),
       ],
-      child: MaterialApp(
-        title: 'CitaPro',
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.light,
-        locale: const Locale('es'),
-        supportedLocales: const [Locale('es')],
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        home: const AuthSessionValidator(),
+      child: RecoveryLinkHandler(
+        authChanges: supabaseClient.auth.onAuthStateChange,
+        navigatorKey: _navigatorKey,
+        child: MaterialApp(
+          navigatorKey: _navigatorKey,
+          title: 'CitaPro',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.light,
+          locale: const Locale('es'),
+          supportedLocales: const [Locale('es')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: const AuthSessionValidator(),
+        ),
       ),
     );
   }

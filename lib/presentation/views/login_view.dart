@@ -6,6 +6,7 @@ import 'package:flutter_application_1/presentation/widgets/app_widgets.dart';
 import 'package:flutter_application_1/presentation/widgets/auth/auth_widgets.dart';
 import 'package:flutter_application_1/presentation/widgets/auth/form_validators.dart';
 import '../viewmodels/login_viewmodel.dart';
+import 'recuperar_contrasena_view.dart';
 import 'register_screen.dart';
 
 class LoginView extends StatefulWidget {
@@ -53,6 +54,17 @@ class _LoginViewState extends State<LoginView> {
     Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const RegisterScreen()),
+    );
+  }
+
+  void _recuperarContrasena() {
+    context.read<LoginViewModel>().clearError();
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            RecuperarContrasenaView(correoInicial: _emailController.text),
+      ),
     );
   }
 
@@ -113,6 +125,13 @@ class _LoginViewState extends State<LoginView> {
                   ),
                 ],
               ),
+            ),
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: TextButton(
+              onPressed: cargando ? null : _recuperarContrasena,
+              child: const Text('¿Olvidaste tu contraseña?'),
             ),
           ),
           const SizedBox(height: AppSpacing.sm),

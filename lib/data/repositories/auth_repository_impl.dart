@@ -80,6 +80,39 @@ class AuthRepositoryImpl implements AuthRepository {
     },
   );
 
+  @override
+  Future<void> enviarEnlaceRecuperacion(String email) => _protegido(
+    'recuperación',
+    'No pudimos enviar el enlace. Revisa tu conexión e inténtalo de nuevo.',
+    () => _auth.resetPasswordForEmail(
+      email,
+      redirectTo: kIsWeb ? null : _redirectMovil,
+    ),
+  );
+
+  @override
+  Future<void> restablecerContrasena(String nueva) => _protegido(
+    'cambio de contraseña',
+    'No pudimos guardar la contraseña. Revisa tu conexión e inténtalo de nuevo.',
+    () async {
+      await _auth.updateUser(UserAttributes(password: nueva));
+      // Quien tuviera la contraseña anterior también queda fuera.
+      await _cerrarSesion(SignOutScope.global);
+    },
+  );
+
+  @override
+  Future<void> cancelarRecuperacion() => _cerrarSesion(SignOutScope.local);
+
+  /// La sesión local se borra siempre, aunque falle el aviso al servidor.
+  Future<void> _cerrarSesion(SignOutScope alcance) async {
+    try {
+      await _auth.signOut(scope: alcance);
+    } catch (e) {
+      debugPrint('Error al cerrar la sesión: ${e.runtimeType}');
+    }
+  }
+
   /// Abre Google y espera la sesión. Devuelve `null` si el usuario cancela.
   Future<Session?> _esperarSesionGoogle() async {
     final resultado = Completer<Session?>();
@@ -180,11 +213,7 @@ class AuthRepositoryImpl implements AuthRepository {
       }
       return perfil;
     } catch (_) {
-      try {
-        await _auth.signOut(scope: SignOutScope.local);
-      } catch (e) {
-        debugPrint('Error al cerrar la sesión: ${e.runtimeType}');
-      }
+      await _cerrarSesion(SignOutScope.local);
       rethrow;
     }
   }
@@ -225,6 +254,9 @@ class AuthRepositoryImpl implements AuthRepository {
       'Revisa el correo y los demás datos, e inténtalo de nuevo.',
     'over_request_rate_limit' || 'over_email_send_rate_limit' =>
       'Hiciste demasiados intentos. Espera unos minutos y prueba otra vez.',
+    'same_password' => 'Elige una contraseña distinta de la anterior.',
+    'session_expired' || 'session_not_found' || 'reauthentication_needed' =>
+      'El enlace ya no es válido. Pide uno nuevo desde el inicio de sesión.',
     'user_banned' => 'Tu cuenta está suspendida. Contacta con soporte.',
     'signup_disabled' => 'Por ahora no se pueden crear cuentas nuevas.',
     'access_denied' => 'No diste permiso a Google. Inténtalo de nuevo.',

@@ -54,4 +54,13 @@ class AuthRepositoryMock implements AuthRepository {
       'activo': true,
     };
   }
+
+  @override
+  Future<void> enviarEnlaceRecuperacion(String email) async {}
+
+  @override
+  Future<void> restablecerContrasena(String nueva) async {}
+
+  @override
+  Future<void> cancelarRecuperacion() async {}
 }
