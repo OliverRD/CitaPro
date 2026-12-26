@@ -8,12 +8,18 @@ class CategoriaRepository implements ICategoriaRepository {
 
   @override
   Future<List<CategoriaEntity>> getCategorias() async {
-    final response = await _supabase
+    final filas = await _supabase
         .from('categorias')
-        .select('id_categoria, "nombreCateg", "descripcionCateg"');
+        .select('id_categoria, "nombreCateg", "descripcionCateg"')
+        .order('id_categoria', ascending: true);
 
-    return (response as List)
-        .map((json) => CategoriaModel.fromJson(json))
-        .toList();
+    return [
+      for (final fila in filas)
+        CategoriaModel.fromJson({
+          ...fila,
+          // Una descripción vacía no debe impedir cargar toda la lista.
+          'descripcionCateg': fila['descripcionCateg'] ?? '',
+        }),
+    ];
   }
 }

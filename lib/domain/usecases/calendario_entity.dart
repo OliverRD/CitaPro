@@ -7,6 +7,11 @@ class CalendarioCitaEntity {
   final String horaFin;
   final String estado;
 
+  /// Minutos desde las 00:00 del día. [finMinutos] supera 1440 si la cita
+  /// termina después de medianoche.
+  final int inicioMinutos;
+  final int finMinutos;
+
   const CalendarioCitaEntity({
     required this.idCita,
     required this.nombreCliente,
@@ -15,5 +20,7 @@ class CalendarioCitaEntity {
     required this.hora,
     required this.horaFin,
     required this.estado,
+    required this.inicioMinutos,
+    required this.finMinutos,
   });
 }

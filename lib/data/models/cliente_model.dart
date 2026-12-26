@@ -8,6 +8,7 @@ class ClienteModel extends ClienteEntity {
     required super.correo,
     super.foto,
     required super.totalCitas,
+    super.totalVisitas,
     super.ultimaVisita,
     super.primeraVisita,
     required super.totalInvertido,
@@ -22,12 +23,18 @@ class ClienteModel extends ClienteEntity {
 
     DateTime? ultimaVisita;
     DateTime? primeraVisita;
-    double totalInvertido = 0;
+    var totalVisitas = 0;
+    var totalInvertido = 0.0;
     final servicios = <String>{};
 
-    // ANTES — suma todas las citas sin filtrar:
-    /* for (final cita in citas) {
-      final fecha = DateTime.tryParse(cita['fecha_cita'] ?? '');
+    // Visitas, dinero y servicios: solo citas que sí se realizaron.
+    for (final cita in citas) {
+      if (!const ['completada', 'en_curso'].contains(cita['estado'])) continue;
+
+      totalVisitas++;
+      totalInvertido += (cita['total'] as num?)?.toDouble() ?? 0;
+
+      final fecha = DateTime.tryParse(cita['fecha_cita']?.toString() ?? '');
       if (fecha != null) {
         if (ultimaVisita == null || fecha.isAfter(ultimaVisita)) {
           ultimaVisita = fecha;
@@ -36,67 +43,54 @@ class ClienteModel extends ClienteEntity {
           primeraVisita = fecha;
         }
       }
-      totalInvertido += (cita['total'] as num?)?.toDouble() ?? 0;
 
-      final detalles = cita['detalle_cita'] as List? ?? [];
-      for (final detalle in detalles) {
-        final nombreServicio = detalle['servicios']?['nombre'];
-        if (nombreServicio != null) servicios.add(nombreServicio);
-      }
-    }*/
-
-    // DESPUÉS — solo suma citas completadas o en curso:
-    for (final cita in citas) {
-      final estado = cita['estado'] as String? ?? '';
-
-      // fechas: consideramos todas para saber primera y última visita real
-      // pero solo de citas que sí se realizaron
-      final contable = ['completada', 'en_curso'].contains(estado);
-
-      final fecha = DateTime.tryParse(cita['fecha_cita'] ?? '');
-      if (fecha != null && contable) {
-        if (ultimaVisita == null || fecha.isAfter(ultimaVisita)) {
-          ultimaVisita = fecha;
-        }
-        if (primeraVisita == null || fecha.isBefore(primeraVisita)) {
-          primeraVisita = fecha;
-        }
-      }
-
-      // solo suma el dinero de citas que sí se pagaron/completaron
-      if (contable) {
-        totalInvertido += (cita['total'] as num?)?.toDouble() ?? 0;
-      }
-
-      // solo agrega servicios de citas que sí se realizaron
-      if (contable) {
-        final detalles = cita['detalle_cita'] as List? ?? [];
-        for (final detalle in detalles) {
-          final nombreServicio = detalle['servicios']?['nombre'];
-          if (nombreServicio != null) servicios.add(nombreServicio);
-        }
+      for (final detalle in cita['detalle_cita'] as List? ?? []) {
+        final nombre = _texto(detalle['servicios']?['nombre']);
+        if (nombre != null) servicios.add(nombre);
       }
     }
 
-    final perfil = json['perfil_cliente_negocio'] as List?;
-    final perfilData = perfil != null && perfil.isNotEmpty
-        ? perfil.first
-        : null;
+    final perfil = _perfil(json['perfil_cliente_negocio']);
 
     return ClienteModel(
       idUsuario: json['id_usuario'] as int,
-      nombre: json['nombreUser'] ?? 'Sin nombre',
-      telefono: json['telefonoUser'] ?? '',
-      correo: json['correoUser'] ?? '',
-      foto: json['foto'],
+      nombre: _texto(json['nombreUser']) ?? 'Sin nombre',
+      telefono: _texto(json['telefonoUser']) ?? '',
+      correo: _texto(json['correoUser']) ?? '',
+      foto: _foto(json['foto']),
       totalCitas: citas.length,
+      totalVisitas: totalVisitas,
       ultimaVisita: ultimaVisita,
       primeraVisita: primeraVisita,
       totalInvertido: totalInvertido,
       serviciosRecibidos: servicios.toList(),
-      alergias: perfilData?['alergias'],
-      preferencias: perfilData?['preferencias'],
-      observaciones: perfilData?['observaciones'],
+      alergias: _texto(perfil?['alergias']),
+      preferencias: _texto(perfil?['preferencias']),
+      observaciones: _texto(perfil?['observaciones']),
     );
+  }
+
+  /// Supabase devuelve una lista o un objeto según las claves de la tabla.
+  /// Si hubiera fichas duplicadas, vale la más reciente.
+  static Map<String, dynamic>? _perfil(dynamic valor) {
+    if (valor is Map<String, dynamic>) return valor;
+    if (valor is! List || valor.isEmpty) return null;
+    final fichas = List<Map<String, dynamic>>.from(valor)
+      ..sort(
+        (a, b) => (b['updated_at']?.toString() ?? '').compareTo(
+          a['updated_at']?.toString() ?? '',
+        ),
+      );
+    return fichas.first;
+  }
+
+  static String? _texto(dynamic valor) {
+    final texto = valor?.toString().trim() ?? '';
+    return texto.isEmpty ? null : texto;
+  }
+
+  static String? _foto(dynamic valor) {
+    final url = _texto(valor);
+    return url != null && url.startsWith('http') ? url : null;
   }
 }

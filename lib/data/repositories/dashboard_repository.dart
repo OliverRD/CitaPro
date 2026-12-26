@@ -7,6 +7,9 @@ class DashboardRepository implements IDashboardRepository {
   final _supabase = Supabase.instance.client;
 
   @override
+  String? get authIdActual => _supabase.auth.currentUser?.id;
+
+  @override
   Future<AdminInfoEntity> getAdminInfo(String authId) async {
     final res = await _supabase
         .from('usuarios')
@@ -17,18 +20,32 @@ class DashboardRepository implements IDashboardRepository {
   }
 
   @override
+  Future<int> getIdUsuario(String authId) async {
+    final res = await _supabase
+        .from('usuarios')
+        .select('id_usuario')
+        .eq('auth_id', authId)
+        .single();
+    return res['id_usuario'] as int;
+  }
+
+  @override
   Future<int> getIdNegocio(int idUsuario) async {
     final res = await _supabase
         .from('negocio')
         .select('id_negocio')
         .eq('id_usuario_admin', idUsuario)
-        .single();
+        .order('id_negocio', ascending: true)
+        .limit(1)
+        .maybeSingle();
+    if (res == null) throw const SinNegocioException();
     return res['id_negocio'] as int;
   }
 
   @override
   Future<ResumenDiaEntity> getResumenDia(int idNegocio) async {
-    final hoy = DateTime.now().toIso8601String().substring(0, 10);
+    final ahora = DateTime.now();
+    final hoy = ahora.toIso8601String().substring(0, 10);
 
     final citas = await _supabase
         .from('citas')
@@ -37,29 +54,32 @@ class DashboardRepository implements IDashboardRepository {
         .eq('fecha_cita', hoy);
 
     final lista = citas as List;
-    final total = lista.length;
-    final confirmadas = lista.where((c) => c['estado'] == 'confirmada').length;
-    final pendientes = lista.where((c) => c['estado'] == 'pendiente').length;
-    final canceladas = lista.where((c) => c['estado'] == 'cancelada').length;
+    int contar(String estado) =>
+        lista.where((c) => c['estado'] == estado).length;
+    final canceladas = contar('cancelada') + contar('rechazada');
 
-    // Ingresos del día
+    // Ingresos del día. Los límites van en UTC para que el día empiece a la
+    // medianoche local y no a la del servidor.
+    final inicioDia = DateTime(ahora.year, ahora.month, ahora.day);
+    final finDia = DateTime(ahora.year, ahora.month, ahora.day + 1);
     final pagos = await _supabase
         .from('pagos')
         .select('monto')
         .eq('id_negocio', idNegocio)
         .eq('estado_pago', 'pagado')
-        .gte('fecha_pago', '${hoy}T00:00:00')
-        .lte('fecha_pago', '${hoy}T23:59:59');
+        .gte('fecha_pago', inicioDia.toUtc().toIso8601String())
+        .lt('fecha_pago', finDia.toUtc().toIso8601String());
 
     final ingresos = (pagos as List).fold<double>(
       0,
-      (sum, p) => sum + (p['monto'] as num).toDouble(),
+      (sum, p) => sum + ((p['monto'] as num?)?.toDouble() ?? 0),
     );
 
     return ResumenDiaEntity(
-      totalCitas: total,
-      confirmadas: confirmadas,
-      pendientes: pendientes,
+      totalCitas: lista.length - canceladas,
+      confirmadas: contar('confirmada'),
+      pendientes: contar('pendiente'),
+      completadas: contar('completada'),
       canceladas: canceladas,
       ingresosHoy: ingresos,
     );
@@ -74,7 +94,7 @@ class DashboardRepository implements IDashboardRepository {
     final res = await _supabase
         .from('citas')
         .select('''
-          hora, estado,
+          id_cita, hora, estado,
           usuarios!citas_id_cliente_fkey(nombreUser),
           detalle_cita(
             servicios(nombre)
@@ -83,7 +103,7 @@ class DashboardRepository implements IDashboardRepository {
         .eq('id_negocio', idNegocio)
         .eq('fecha_cita', hoy)
         .gte('hora', horaActual)
-        .inFilter('estado', ['pendiente', 'confirmada'])
+        .eq('estado', 'confirmada')
         .order('hora')
         .limit(5);
 
@@ -100,9 +120,11 @@ class DashboardRepository implements IDashboardRepository {
         .from('detalle_cita')
         .select('''
         id_servicio,
-        servicios!inner(nombre, id_negocio)
+        servicios!inner(nombre, id_negocio),
+        citas!inner(estado)
       ''')
-        .eq('servicios.id_negocio', idNegocio);
+        .eq('servicios.id_negocio', idNegocio)
+        .not('citas.estado', 'in', '("cancelada","rechazada")');
 
     final lista = res as List;
     final Map<int, Map<String, dynamic>> agrupado = {};

@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
+import 'package:flutter_application_1/core/theme/app_theme.dart';
+import 'package:flutter_application_1/domain/usecases/categoria_entity.dart';
 import 'package:flutter_application_1/presentation/viewmodels/categoria_viewmodel.dart';
-//import 'package:flutter_application_1/domain/usecases/categoria_entity.dart';
 import 'package:flutter_application_1/presentation/views/business_form_screen.dart';
+import 'package:flutter_application_1/presentation/widgets/app_widgets.dart';
+import 'package:flutter_application_1/presentation/widgets/auth/auth_widgets.dart';
 
 class CategoryScreen extends StatefulWidget {
   const CategoryScreen({super.key});
@@ -13,53 +15,12 @@ class CategoryScreen extends StatefulWidget {
 }
 
 class _CategoryScreenState extends State<CategoryScreen> {
-  late CategoriaViewModel _viewModel;
-
-  // Íconos y colores por categoría
-  IconData _getIcon(String nombre) {
-    switch (nombre.toLowerCase()) {
-      case 'belleza y spa':
-        return Icons.spa_outlined;
-      case 'salud':
-        return Icons.health_and_safety_outlined;
-      case 'fitness':
-        return Icons.fitness_center_outlined;
-      default:
-        return Icons.more_horiz;
-    }
-  }
-
-  Color _getIconColor(String nombre) {
-    switch (nombre.toLowerCase()) {
-      case 'belleza y spa':
-        return const Color(0xFF7C3AED);
-      case 'salud':
-        return const Color(0xFF16A34A);
-      case 'fitness':
-        return const Color(0xFFEA580C);
-      default:
-        return const Color(0xFF64748B);
-    }
-  }
-
-  Color _getIconBg(String nombre) {
-    switch (nombre.toLowerCase()) {
-      case 'belleza y spa':
-        return const Color(0xFFEDE9FE);
-      case 'salud':
-        return const Color(0xFFDCFCE7);
-      case 'fitness':
-        return const Color(0xFFFFEDD5);
-      default:
-        return const Color(0xFFF1F5F9);
-    }
-  }
+  late final CategoriaViewModel _viewModel;
 
   @override
   void initState() {
     super.initState();
-    _viewModel = CategoriaViewModel();
-    _viewModel.loadCategorias();
+    _viewModel = CategoriaViewModel()..loadCategorias();
   }
 
   @override
@@ -68,293 +29,164 @@ class _CategoryScreenState extends State<CategoryScreen> {
     super.dispose();
   }
 
+  void _continuar() {
+    final categoria = _viewModel.selectedCategoria;
+    if (categoria == null) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => BusinessFormScreen(idCategoria: categoria.idCategoria),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ChangeNotifierProvider.value(
       value: _viewModel,
       child: Scaffold(
-        backgroundColor: const Color(0xFFEFF6FF),
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          leading: IconButton(
-            icon: const Icon(
-              Icons.arrow_back_ios_rounded,
-              color: Color(0xFF1E3A8A),
-            ),
-            onPressed: () => Navigator.pop(context),
-          ),
-          title: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: List.generate(3, (index) {
-              return Container(
-                margin: const EdgeInsets.symmetric(horizontal: 4),
-                width: index == 1 ? 24 : 8,
-                height: 8,
-                decoration: BoxDecoration(
-                  color: index == 1
-                      ? const Color(0xFF2563EB)
-                      : const Color(0xFFCBD5E1),
-                  borderRadius: BorderRadius.circular(4),
-                ),
-              );
-            }),
+        appBar: AppBar(title: const Text('Tu negocio')),
+        body: Consumer<CategoriaViewModel>(
+          builder: (context, vm, _) => FormPage(
+            children: [
+              const StepProgress(1),
+              const SizedBox(height: AppSpacing.lg),
+              const PageHeading(
+                title: '¿Qué tipo de negocio tienes?',
+                subtitle: 'Elige la categoría que mejor lo describe.',
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              ..._contenido(vm),
+            ],
           ),
         ),
-        body: Consumer<CategoriaViewModel>(
-          builder: (context, vm, _) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Cuéntanos sobre tu negocio',
-                        style: GoogleFonts.poppins(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF1E3A8A),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Selecciona tu categoría para que podamos personalizar tu panel de control, servicios y herramientas.',
-                        style: GoogleFonts.poppins(
-                          fontSize: 14,
-                          color: const Color(0xFF64748B),
-                          height: 1.5,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 20),
+      ),
+    );
+  }
 
-                // Lista de categorías
-                Expanded(
-                  child: vm.isLoading
-                      ? const Center(
-                          child: CircularProgressIndicator(
-                            color: Color(0xFF2563EB),
-                          ),
-                        )
-                      : vm.error != null
-                      ? Center(
-                          child: Text(
-                            vm.error!,
-                            style: GoogleFonts.poppins(color: Colors.redAccent),
-                          ),
-                        )
-                      : ListView.builder(
-                          padding: const EdgeInsets.symmetric(horizontal: 24),
-                          itemCount: vm.categorias.length,
-                          itemBuilder: (context, index) {
-                            final cat = vm.categorias[index];
-                            final isSelected =
-                                vm.selectedCategoria?.idCategoria ==
-                                cat.idCategoria;
+  List<Widget> _contenido(CategoriaViewModel vm) {
+    if (vm.isLoading) {
+      return const [
+        Padding(
+          padding: EdgeInsets.all(AppSpacing.xl),
+          child: Center(
+            child: CircularProgressIndicator(
+              semanticsLabel: 'Cargando categorías',
+            ),
+          ),
+        ),
+      ];
+    }
+    if (vm.error != null) {
+      return [MessageState.error(title: vm.error!, onRetry: vm.loadCategorias)];
+    }
+    if (vm.categorias.isEmpty) {
+      return [
+        MessageState(
+          icon: Icons.category_outlined,
+          title: 'Aún no hay categorías',
+          message: 'Vuelve a intentarlo en un momento.',
+          actionLabel: 'Actualizar',
+          onAction: vm.loadCategorias,
+        ),
+      ];
+    }
 
-                            return GestureDetector(
-                              onTap: () => vm.selectCategoria(cat),
-                              child: Container(
-                                margin: const EdgeInsets.only(bottom: 14),
-                                decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(16),
-                                  border: Border.all(
-                                    color: isSelected
-                                        ? const Color(0xFF2563EB)
-                                        : const Color(0xFFE2E8F0),
-                                    width: isSelected ? 2 : 1,
-                                  ),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: const Color(
-                                        0xFF2563EB,
-                                      ).withOpacity(0.06),
-                                      blurRadius: 12,
-                                      offset: const Offset(0, 4),
-                                    ),
-                                  ],
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(16),
-                                  child: Row(
-                                    children: [
-                                      Container(
-                                        width: 50,
-                                        height: 50,
-                                        decoration: BoxDecoration(
-                                          color: _getIconBg(cat.nombreCateg),
-                                          borderRadius: BorderRadius.circular(
-                                            14,
-                                          ),
-                                        ),
-                                        child: Icon(
-                                          _getIcon(cat.nombreCateg),
-                                          color: _getIconColor(cat.nombreCateg),
-                                          size: 26,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 16),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              cat.nombreCateg,
-                                              style: GoogleFonts.poppins(
-                                                fontSize: 15,
-                                                fontWeight: FontWeight.w600,
-                                                color: const Color(0xFF1E3A8A),
-                                              ),
-                                            ),
-                                            const SizedBox(height: 4),
-                                            Text(
-                                              cat.descripcionCateg,
-                                              style: GoogleFonts.poppins(
-                                                fontSize: 13,
-                                                color: const Color(0xFF64748B),
-                                                height: 1.4,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      if (isSelected)
-                                        const Icon(
-                                          Icons.check_circle_rounded,
-                                          color: Color(0xFF2563EB),
-                                          size: 22,
-                                        ),
-                                    ],
-                                  ),
-                                ),
+    final elegida = vm.selectedCategoria;
+    return [
+      for (final categoria in vm.categorias)
+        _OpcionCategoria(
+          categoria: categoria,
+          selected: elegida?.idCategoria == categoria.idCategoria,
+          onTap: () => vm.selectCategoria(categoria),
+        ),
+      const SizedBox(height: AppSpacing.md),
+      PrimaryButton(
+        label: elegida == null ? 'Elige una categoría' : 'Continuar',
+        onPressed: elegida == null ? null : _continuar,
+      ),
+    ];
+  }
+}
+
+class _OpcionCategoria extends StatelessWidget {
+  final CategoriaEntity categoria;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _OpcionCategoria({
+    required this.categoria,
+    required this.selected,
+    required this.onTap,
+  });
+
+  static IconData _icono(String nombre) {
+    final texto = nombre.toLowerCase();
+    if (texto.contains('barber')) return Icons.content_cut_rounded;
+    if (texto.contains('belleza') || texto.contains('spa')) {
+      return Icons.spa_outlined;
+    }
+    if (texto.contains('salud')) return Icons.health_and_safety_outlined;
+    if (texto.contains('fitness')) return Icons.fitness_center_rounded;
+    return Icons.storefront_outlined;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final descripcion = categoria.descripcionCateg.trim();
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+      child: MergeSemantics(
+        child: Semantics(
+          inMutuallyExclusiveGroup: true,
+          checked: selected,
+          child: Card(
+            color: selected ? AppColors.primarySoft : null,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              side: BorderSide(
+                color: selected ? AppColors.primary : AppColors.border,
+                // Ancho fijo para que el contenido no salte al elegir.
+                width: 2,
+              ),
+            ),
+            child: InkWell(
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpacing.md),
+                child: Row(
+                  children: [
+                    IconBadge(_icono(categoria.nombreCateg)),
+                    const SizedBox(width: AppSpacing.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(categoria.nombreCateg, style: text.titleSmall),
+                          if (descripcion.isNotEmpty)
+                            Text(
+                              descripcion,
+                              style: text.bodyMedium?.copyWith(
+                                color: AppColors.textSecondary,
                               ),
-                            );
-                          },
-                        ),
-                ),
-
-                // Banner inferior
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
-                  child: Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFEDE9FE),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Row(
-                      children: [
-                        SizedBox(
-                          width: 80,
-                          height: 36,
-                          child: Stack(
-                            children: List.generate(3, (i) {
-                              return Positioned(
-                                left: i * 20.0,
-                                child: CircleAvatar(
-                                  radius: 18,
-                                  backgroundColor: Colors.white,
-                                  child: CircleAvatar(
-                                    radius: 16,
-                                    backgroundColor: [
-                                      const Color(0xFF7C3AED),
-                                      const Color(0xFF2563EB),
-                                      const Color(0xFF16A34A),
-                                    ][i],
-                                    child: Icon(
-                                      [Icons.store, Icons.spa, Icons.build][i],
-                                      color: Colors.white,
-                                      size: 14,
-                                    ),
-                                  ),
-                                ),
-                              );
-                            }),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'UNIDOS POR LA GESTIÓN INTELIGENTE',
-                                style: GoogleFonts.poppins(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  color: const Color(0xFF7C3AED),
-                                  letterSpacing: 0.5,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                'Más de 5,000 negocios ya han personalizado su experiencia.',
-                                style: GoogleFonts.poppins(
-                                  fontSize: 12,
-                                  color: const Color(0xFF64748B),
-                                  height: 1.4,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-
-                // Botón Continuar
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-                  child: Consumer<CategoriaViewModel>(
-                    builder: (context, vm, _) => SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton(
-                        onPressed: vm.selectedCategoria != null
-                            ? () {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (context) => BusinessFormScreen(
-                                      idCategoria:
-                                          vm.selectedCategoria!.idCategoria,
-                                    ),
-                                  ),
-                                );
-                              }
-                            : null,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF2563EB),
-                          disabledBackgroundColor: const Color(0xFFCBD5E1),
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(30),
-                          ),
-                          elevation: 4,
-                          shadowColor: const Color(0xFF2563EB).withOpacity(0.4),
-                        ),
-                        child: Text(
-                          'Continuar →',
-                          style: GoogleFonts.poppins(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.white,
-                          ),
-                        ),
+                            ),
+                        ],
                       ),
                     ),
-                  ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Icon(
+                      selected
+                          ? Icons.radio_button_checked_rounded
+                          : Icons.radio_button_unchecked_rounded,
+                      color: selected ? AppColors.primary : AppColors.outline,
+                    ),
+                  ],
                 ),
-              ],
-            );
-          },
+              ),
+            ),
+          ),
         ),
       ),
     );

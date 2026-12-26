@@ -1,629 +1,307 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:provider/provider.dart';
+import 'package:flutter_application_1/core/theme/app_theme.dart';
+import 'package:flutter_application_1/presentation/widgets/app_widgets.dart';
+import 'package:flutter_application_1/presentation/widgets/profile/avatar_usuario.dart';
+import 'package:flutter_application_1/presentation/widgets/profile/fila_dato.dart';
+import 'package:flutter_application_1/presentation/widgets/profile/formularios_perfil.dart';
+import 'package:flutter_application_1/presentation/widgets/profile/hoja_formulario.dart';
 import '../viewmodels/profile_viewmodel.dart';
-import 'login_view.dart';
 import 'businessregistration_screen.dart';
+import 'login_view.dart';
 
-class ProfileScreen extends StatelessWidget {
+class ProfileScreen extends StatefulWidget {
   final bool isAdmin;
   const ProfileScreen({super.key, this.isAdmin = false});
 
-  Future<void> _mostrarOpcionesFoto(
-    BuildContext context,
-    ProfileViewModel viewModel,
-  ) async {
-    final ImagePicker picker = ImagePicker();
+  @override
+  State<ProfileScreen> createState() => _ProfileScreenState();
+}
 
-    Future<void> procesarSeleccion(ImageSource source) async {
-      final XFile? image = await picker.pickImage(
-        source: source,
-        imageQuality: 70,
-      );
-      if (image != null) {
-        if (context.mounted) Navigator.pop(context); // Cierra el BottomSheet
-        File archivoImagen = File(image.path);
-        await viewModel.subirFotoUsuario(archivoImagen);
-      }
-    }
+class _ProfileScreenState extends State<ProfileScreen> {
+  bool _cerrando = false;
 
-    showModalBottomSheet(
+  Future<void> _cambiarFoto(ProfileViewModel vm) async {
+    final picker = ImagePicker();
+    final origen = await showModalBottomSheet<ImageSource>(
       context: context,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (BuildContext bc) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            child: Wrap(
-              children: [
-                const Center(
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12.0),
-                    child: Text(
-                      'Foto de perfil',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF1E293B),
-                      ),
-                    ),
-                  ),
-                ),
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (hoja) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (picker.supportsImageSource(ImageSource.camera))
                 ListTile(
-                  leading: const Icon(Icons.photo_camera, color: Colors.blue),
-                  title: const Text('Tomar foto con la cámara'),
-                  onTap: () => procesarSeleccion(ImageSource.camera),
+                  leading: const Icon(Icons.photo_camera_outlined),
+                  title: const Text('Tomar una foto'),
+                  onTap: () => Navigator.pop(hoja, ImageSource.camera),
                 ),
-                ListTile(
-                  leading: const Icon(Icons.photo_library, color: Colors.blue),
-                  title: const Text('Seleccionar desde la galería'),
-                  onTap: () => procesarSeleccion(ImageSource.gallery),
-                ),
-                const Divider(),
-                ListTile(
-                  leading: const Icon(Icons.close, color: Colors.red),
-                  title: const Text(
-                    'Cancelar',
-                    style: TextStyle(color: Colors.red),
-                  ),
-                  onTap: () => Navigator.pop(context),
-                ),
-              ],
-            ),
+              ListTile(
+                leading: const Icon(Icons.photo_library_outlined),
+                title: const Text('Elegir de la galería'),
+                onTap: () => Navigator.pop(hoja, ImageSource.gallery),
+              ),
+            ],
           ),
-        );
-      },
+        ),
+      ),
     );
+    if (origen == null) return;
+
+    String? error;
+    try {
+      final imagen = await picker.pickImage(
+        source: origen,
+        maxWidth: 800,
+        maxHeight: 800,
+        imageQuality: 80,
+      );
+      if (imagen == null) return;
+      error = await vm.subirFotoUsuario(await imagen.readAsBytes());
+    } on PlatformException catch (e) {
+      error = e.code.contains('access_denied')
+          ? 'CitaPro no tiene permiso para usar la cámara o tus fotos. '
+                'Actívalo en los ajustes del teléfono.'
+          : 'No pudimos abrir la imagen. Prueba con otra.';
+    } catch (_) {
+      error = 'No pudimos abrir la imagen. Prueba con otra.';
+    }
+    if (!mounted) return;
+    showAppSnack(context, error ?? 'Foto actualizada', error: error != null);
+  }
+
+  Future<void> _editar(Widget formulario, String confirmacion) async {
+    final guardado = await abrirHojaFormulario(context, formulario);
+    if (guardado && mounted) showAppSnack(context, confirmacion);
+  }
+
+  Future<void> _cerrarSesion(ProfileViewModel vm) async {
+    final confirmado = await showDialog<bool>(
+      context: context,
+      builder: (dialogo) => AlertDialog(
+        scrollable: true,
+        title: const Text('¿Cerrar sesión?'),
+        content: const Text('Tendrás que volver a entrar para ver tus citas.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogo, false),
+            child: const Text('Cancelar'),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+            onPressed: () => Navigator.pop(dialogo, true),
+            child: const Text('Cerrar sesión'),
+          ),
+        ],
+      ),
+    );
+    if (confirmado != true || !mounted) return;
+
+    setState(() => _cerrando = true);
+    final cerrada = await vm.signOut();
+    if (!mounted) return;
+    if (cerrada) {
+      Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(builder: (_) => const LoginView()),
+        (_) => false,
+      );
+    } else {
+      setState(() => _cerrando = false);
+      showAppSnack(
+        context,
+        'No pudimos cerrar la sesión. Inténtalo de nuevo.',
+        error: true,
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final viewModel = context.watch<ProfileViewModel>();
-
-    final String? fotoUrl = viewModel.userPhotoUrl;
-    final ImageProvider imageProvider = (fotoUrl != null && fotoUrl.isNotEmpty)
-        ? NetworkImage(fotoUrl)
-        : const NetworkImage(
-              'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300',
-            ) as ImageProvider;
-
+    final vm = context.watch<ProfileViewModel>();
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
-        backgroundColor: const Color(0xFFF8FAFC),
-        elevation: 0,
-        scrolledUnderElevation: 0,
         automaticallyImplyLeading: false,
-        title: Row(
-          mainAxisAlignment: MainAxisAlignment.start,
-          children: [
-            RichText(
-              text: const TextSpan(
-                children: [
-                  TextSpan(
-                    text: 'Cita',
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.normal,
-                      color: Color(0xFF1E293B),
+        title: const Text('Perfil'),
+      ),
+      body: SafeArea(
+        top: false,
+        child: RefreshIndicator(
+          onRefresh: vm.loadUserData,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(AppSpacing.md),
+            children: [
+              if (vm.tieneDatos)
+                ..._datos(vm)
+              else if (vm.errorMessage.isNotEmpty)
+                MessageState.error(
+                  title: vm.errorMessage,
+                  onRetry: vm.loadUserData,
+                )
+              else
+                const Padding(
+                  padding: EdgeInsets.all(AppSpacing.xl),
+                  child: Center(
+                    child: CircularProgressIndicator(
+                      semanticsLabel: 'Cargando perfil',
                     ),
                   ),
-                  TextSpan(
-                    text: 'Pro',
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF4F46E5),
-                    ),
-                  ),
-                ],
+                ),
+              const SizedBox(height: AppSpacing.lg),
+              // Siempre disponible, aunque el perfil no cargue.
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.danger,
+                ),
+                onPressed: _cerrando ? null : () => _cerrarSesion(vm),
+                icon: const Icon(Icons.logout_rounded, size: 20),
+                label: Text(_cerrando ? 'Cerrando sesión…' : 'Cerrar sesión'),
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _datos(ProfileViewModel vm) {
+    final text = Theme.of(context).textTheme;
+    return [
+      if (vm.errorMessage.isNotEmpty) ...[
+        AppCard(
+          color: AppColors.warningSoft,
+          child: Text(
+            'No pudimos actualizar tu perfil. Desliza hacia abajo para volver '
+            'a intentarlo.',
+            style: text.bodyMedium?.copyWith(color: AppColors.warning),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.md),
+      ],
+      Row(
+        children: [
+          AvatarUsuario(nombre: vm.userName, foto: vm.userPhotoUrl, radio: 36),
+          const SizedBox(width: AppSpacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Semantics(
+                  header: true,
+                  child: Text(
+                    vm.userName.isEmpty ? 'Sin nombre' : vm.userName,
+                    style: text.titleLarge,
+                  ),
+                ),
+                if (widget.isAdmin)
+                  Text(
+                    'Administrador del negocio',
+                    style: text.bodyMedium?.copyWith(
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    alignment: Alignment.centerLeft,
+                  ),
+                  onPressed: vm.isSubiendoFoto ? null : () => _cambiarFoto(vm),
+                  child: Text(
+                    vm.isSubiendoFoto ? 'Subiendo foto…' : 'Cambiar foto',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: AppSpacing.md),
+      SectionTitle(
+        'Tus datos',
+        actionLabel: 'Editar',
+        onAction: () => _editar(FormularioDatos(vm), 'Datos guardados'),
+      ),
+      AppCard(
+        child: Column(
+          children: [
+            FilaDato(
+              etiqueta: 'Correo',
+              valor: vm.userEmail.isEmpty ? 'Sin registrar' : vm.userEmail,
+            ),
+            const Divider(),
+            FilaDato(
+              etiqueta: 'Teléfono',
+              valor: vm.userPhone.isEmpty ? 'Sin registrar' : vm.userPhone,
             ),
           ],
         ),
-        actions: [
-          IconButton(
-            icon: const Icon(
-              Icons.notifications_none_rounded,
-              color: Color(0xFF1E293B),
-            ),
-            onPressed: () {},
-          ),
-          const SizedBox(width: 8),
-        ],
       ),
-      body: viewModel.isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(
-              onRefresh: () => viewModel.loadUserData(),
-              child: SingleChildScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.all(20.0),
-                child: Column(
-                  children: [
-                    // Avatar y Cabecera de Nombre
-                    Center(
-                      child: Column(
-                        children: [
-                          Stack(
-                            children: [
-                              CircleAvatar(
-                                radius: 50,
-                                backgroundColor: const Color(0xFF4F46E5),
-                                child: CircleAvatar(
-                                  radius: 46,
-                                  backgroundImage: imageProvider,
-                                ),
-                              ),
-                              Positioned(
-                                bottom: 0,
-                                right: 0,
-                                child: GestureDetector(
-                                  onTap: () =>
-                                      _mostrarOpcionesFoto(context, viewModel),
-                                  child: Container(
-                                    padding: const EdgeInsets.all(4),
-                                    decoration: const BoxDecoration(
-                                      color: Colors.white,
-                                      shape: BoxShape.circle,
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: Colors.black12,
-                                          blurRadius: 4,
-                                          offset: Offset(0, 2),
-                                        ),
-                                      ],
-                                    ),
-                                    child: const Icon(
-                                      Icons.edit,
-                                      size: 18,
-                                      color: Color(0xFF4F46E5),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            viewModel.userName.isNotEmpty
-                                ? viewModel.userName
-                                : 'Usuario',
-                            style: const TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF1E293B),
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: isAdmin
-                                  ? const Color(0xFF2563EB)
-                                  : const Color(0xFF6D28D9),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Text(
-                              isAdmin ? 'Administrador' : 'Miembro',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 32),
-
-                    // Información de cuenta dinámica
-                    _buildSectionCard(
-                      title: 'Información de la Cuenta',
-                      editText: 'Editar',
-                      onEditPressed: () {},
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _buildInfoRow(
-                            'Correo Electrónico',
-                            viewModel.userEmail,
-                          ),
-                          const Divider(height: 24),
-                          _buildInfoRow(
-                            'Número de Teléfono',
-                            viewModel.userPhone.isNotEmpty
-                                ? viewModel.userPhone
-                                : 'No registrado',
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-
-                    // Paneles dinámicos por Rol
-                    if (isAdmin) ...[
-                      _buildSectionCard(
-                        title: 'Mi Negocio',
-                        child: Column(
-                          children: [
-                            _buildConfigRow(
-                              Icons.store_outlined,
-                              'Información del negocio',
-                            ),
-                            const Divider(),
-                            _buildConfigRow(
-                              Icons.people_outline,
-                              'Gestionar profesionales',
-                            ),
-                            const Divider(),
-                            _buildConfigRow(
-                              Icons.design_services_outlined,
-                              'Gestionar servicios',
-                            ),
-                            const Divider(),
-                            _buildConfigRow(
-                              Icons.bar_chart_outlined,
-                              'Reportes y estadísticas',
-                            ),
-                          ],
-                        ),
-                      ),
-                    ] else ...[
-                      InkWell(
-                        borderRadius: BorderRadius.circular(16),
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => const BusinessIntroView(),
-                            ),
-                          );
-                        },
-                        child: Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(20),
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [Color(0xFF4F46E5), Color(0xFF6366F1)],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          child: const Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '¿Tienes un negocio?',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              SizedBox(height: 8),
-                              Text(
-                                'Regístrate y comienza a gestionar tus citas hoy mismo.',
-                                style: TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 14,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 20),
-
-                    _buildSectionCard(
-                      title: 'Configuración',
-                      child: Theme(
-                        data: Theme.of(context).copyWith(
-                          dividerColor: Colors.transparent, 
-                        ),
-                        child: Column(
-                          children: [
-                            // 1. Métodos de Pago
-                            _buildExpandableRow(
-                              icon: Icons.credit_card,
-                              label: 'Métodos de Pago',
-                              children: [
-                                const Padding(
-                                  padding: EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        children: [
-                                          Icon(Icons.add_circle_outline, color: Color(0xFF4F46E5), size: 20),
-                                          SizedBox(width: 8),
-                                          Text(
-                                            'Agregar nueva tarjeta',
-                                            style: TextStyle(
-                                              fontWeight: FontWeight.bold,
-                                              color: Color(0xFF4F46E5),
-                                              fontSize: 14,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      SizedBox(height: 12),
-                                      Text(
-                                        'No tienes métodos de pago guardados.',
-                                        style: TextStyle(color: Colors.grey, fontSize: 13),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const Divider(height: 1, color: Color(0xFFF1F5F9)),
-
-                            // 2. Direcciones Guardadas
-                            _buildExpandableRow(
-                              icon: Icons.location_on_outlined,
-                              label: 'Direcciones Guardadas',
-                              children: [
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      OutlinedButton.icon(
-                                        style: OutlinedButton.styleFrom(
-                                          side: const BorderSide(color: Color(0xFF4F46E5)),
-                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                        ),
-                                        onPressed: () {},
-                                        icon: const Icon(Icons.my_location, size: 16, color: Color(0xFF4F46E5)),
-                                        label: const Text('Usar ubicación actual', style: TextStyle(color: Color(0xFF4F46E5))),
-                                      ),
-                                      const SizedBox(height: 8),
-                                      const Text(
-                                        'No has agregado direcciones de entrega/servicio.',
-                                        style: TextStyle(color: Colors.grey, fontSize: 13),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const Divider(height: 1, color: Color(0xFFF1F5F9)),
-
-                            // 3. Preferencias de Notificación
-                            _buildExpandableRow(
-                              icon: Icons.notifications_outlined,
-                              label: 'Preferencias de Notificación',
-                              children: [
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
-                                  child: Column(
-                                    children: [
-                                      _buildSwitchRow('Notificaciones Push', true),
-                                      _buildSwitchRow('Alertas por Correo', false),
-                                      _buildSwitchRow('Recordatorios de Citas', true),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const Divider(height: 1, color: Color(0xFFF1F5F9)),
-
-                            // 4. Seguridad y Privacidad
-                            _buildExpandableRow(
-                              icon: Icons.lock_outline,
-                              label: 'Seguridad y Privacidad',
-                              children: [
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      _buildActionLink('Cambiar contraseña de CitaPro'),
-                                      const SizedBox(height: 12),
-                                      _buildActionLink('Autenticación de dos pasos (MFA)'),
-                                      const SizedBox(height: 12),
-                                      _buildActionLink('Políticas de Privacidad de Datos'),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-
-                    // Botón Cerrar Sesión
-                    TextButton.icon(
-                      onPressed: () async {
-                        await viewModel.signOut();
-                        if (context.mounted) {
-                          Navigator.pushAndRemoveUntil(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => const LoginView(),
-                            ),
-                            (route) => false,
-                          );
-                        }
-                      },
-                      icon: const Icon(Icons.logout, color: Colors.red),
-                      label: const Text(
-                        'Cerrar Sesión',
-                        style: TextStyle(
-                          color: Colors.red,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 16,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                  ],
-                ),
-              ),
-            ),
-    );
-  }
-
-  Widget _buildSectionCard({
-    required String title,
-    String editText = 'Editar',
-    VoidCallback? onEditPressed,
-    bool showAddIcon = false,
-    required Widget child,
-  }) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.02),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
+      const SizedBox(height: AppSpacing.lg),
+      const SectionTitle('Seguridad'),
+      const SizedBox(height: AppSpacing.sm),
+      if (vm.tieneContrasena)
+        _enlace(
+          icono: Icons.lock_outline_rounded,
+          titulo: 'Cambiar contraseña',
+          onTap: () =>
+              _editar(FormularioContrasena(vm), 'Contraseña actualizada'),
+        )
+      else
+        AppCard(
+          child: Text(
+            'Entras con Google. Tu contraseña se cambia en tu cuenta de Google.',
+            style: text.bodyMedium,
           ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF1E293B),
-                ),
-              ),
-              if (onEditPressed != null)
-                TextButton(
-                  onPressed: onEditPressed,
-                  child: Text(
-                    editText,
-                    style: const TextStyle(
-                      color: Colors.blue,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-              if (showAddIcon)
-                IconButton(
-                  icon: const Icon(
-                    Icons.add_circle_outline,
-                    color: Colors.blue,
-                  ),
-                  onPressed: () {},
-                ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          child,
-        ],
-      ),
-    );
-  }
-
-  Widget _buildInfoRow(String label, String value) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: const TextStyle(color: Color(0xFF64748B), fontSize: 12),
         ),
-        const SizedBox(height: 4),
-        Text(
-          value,
-          style: const TextStyle(
-            color: Color(0xFF1E293B),
-            fontSize: 14,
-            fontWeight: FontWeight.w500,
+      if (!widget.isAdmin) ...[
+        const SizedBox(height: AppSpacing.lg),
+        const SectionTitle('¿Tienes un negocio?'),
+        const SizedBox(height: AppSpacing.sm),
+        _enlace(
+          icono: Icons.storefront_outlined,
+          titulo: 'Registra tu negocio',
+          detalle: 'Recibe y organiza tus citas en CitaPro.',
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const BusinessIntroView()),
           ),
         ),
       ],
-    );
+    ];
   }
 
-  Widget _buildConfigRow(IconData icon, String label) {
-    return ListTile(
-      leading: Icon(icon, color: const Color(0xFF4F46E5)),
-      title: Text(label, style: const TextStyle(fontSize: 14)),
-      trailing: const Icon(Icons.chevron_right, color: Colors.grey),
-    );
-  }
-
-  // WIDGET AUXILIAR: Crea cada fila desplegable elegante
-  Widget _buildExpandableRow({
-    required IconData icon,
-    required String label,
-    required List<Widget> children,
+  Widget _enlace({
+    required IconData icono,
+    required String titulo,
+    String? detalle,
+    required VoidCallback onTap,
   }) {
-    return ExpansionTile(
-      leading: Icon(icon, color: const Color(0xFF4F46E5)),
-      title: Text(
-        label,
-        style: const TextStyle(fontSize: 14, color: Color(0xFF1E293B)),
-      ),
-      iconColor: const Color(0xFF4F46E5),
-      collapsedIconColor: Colors.grey,
-      childrenPadding: const EdgeInsets.only(bottom: 16.0, left: 16.0, right: 16.0),
-      expandedAlignment: Alignment.topLeft,
-      children: children,
-    );
-  }
-
-  // WIDGET AUXILIAR: Switch elegante para los ajustes de notificaciones
-  Widget _buildSwitchRow(String title, bool initialValue) {
-    return StatefulBuilder(
-      builder: (context, setState) {
-        return Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(title, style: const TextStyle(fontSize: 13, color: Color(0xFF475569))),
-            Switch(
-              value: initialValue,
-              activeColor: const Color(0xFF4F46E5),
-              onChanged: (val) {
-                setState(() {
-                  initialValue = val;
-                });
-              },
+    final text = Theme.of(context).textTheme;
+    return AppCard(
+      onTap: onTap,
+      child: Row(
+        children: [
+          Icon(icono, color: AppColors.primary),
+          const SizedBox(width: AppSpacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(titulo, style: text.titleSmall),
+                if (detalle != null) Text(detalle, style: text.bodySmall),
+              ],
             ),
-          ],
-        );
-      },
-    );
-  }
-
-  // WIDGET AUXILIAR: Enlaces de acción para seguridad y políticas
-  Widget _buildActionLink(String text) {
-    return InkWell(
-      onTap: () {},
-      child: Text(
-        text,
-        style: const TextStyle(
-          color: Color(0xFF4F46E5),
-          fontWeight: FontWeight.bold,
-          fontSize: 13,
-          decoration: TextDecoration.underline,
-        ),
+          ),
+          const Icon(
+            Icons.chevron_right_rounded,
+            color: AppColors.textSecondary,
+          ),
+        ],
       ),
     );
   }

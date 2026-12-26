@@ -1,88 +1,74 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_application_1/domain/repositories/auth_repository.dart';
 import 'package:flutter_application_1/domain/usecases/auth/login_with_google_usecase.dart';
 import '../../domain/usecases/auth/login_usecase.dart';
 
 class LoginViewModel extends ChangeNotifier {
   final LoginUseCase _loginUseCase;
-  //  Guardar el caso de uso de Google como variable de clase
   final LoginWithGoogleUseCase _loginWithGoogleUseCase;
 
   LoginViewModel(this._loginUseCase, this._loginWithGoogleUseCase);
 
   bool _isLoading = false;
-  bool _obscurePassword = true;
-  bool _rememberMe = false;
+  bool _isGoogleLoading = false;
   String _errorMessage = '';
   Map<String, dynamic>? _currentUser;
 
-  // Getters públicos
+  /// Hay un acceso en curso, con correo o con Google.
   bool get isLoading => _isLoading;
-  bool get obscurePassword => _obscurePassword;
-  bool get rememberMe => _rememberMe;
+  bool get isGoogleLoading => _isGoogleLoading;
   String get errorMessage => _errorMessage;
   Map<String, dynamic>? get currentUser => _currentUser;
 
-  void togglePasswordVisibility() {
-    _obscurePassword = !_obscurePassword;
-    notifyListeners();
-  }
-
-  void toggleRememberMe(bool? value) {
-    _rememberMe = value ?? false;
-    notifyListeners();
-  }
+  /// Rol del usuario actual; sin rol asignado se trata como cliente.
+  int get idRol => (_currentUser?['id_rol'] as int?) ?? 1;
 
   void setCurrentUser(Map<String, dynamic> user) {
     _currentUser = user;
     notifyListeners();
   }
 
-  // LOGIN TRADICIONAL
-  Future<bool> login(String email, String password) async {
-    _isLoading = true;
+  void clearError() {
+    if (_errorMessage.isEmpty) return;
     _errorMessage = '';
-    _currentUser = null; // Limpiamos usuario previo
     notifyListeners();
-
-    try {
-      //  El UseCase debe retornar el mapa/modelo del usuario autenticado
-      final userResult = await _loginUseCase.call(
-        email: email,
-        password: password,
-      );
-
-      _currentUser = userResult;
-      _isLoading = false;
-      notifyListeners();
-      return true;
-    } catch (e) {
-      _errorMessage = e.toString().replaceAll('Exception: ', '');
-      _isLoading = false;
-      notifyListeners();
-      return false;
-    }
   }
 
-  // Implementación real del login con Google
-  Future<bool> loginWithGoogle() async {
+  Future<bool> login(String email, String password) =>
+      _entrar(() => _loginUseCase(email: email, password: password));
+
+  Future<bool> loginWithGoogle() =>
+      _entrar(_loginWithGoogleUseCase.call, google: true);
+
+  /// Devuelve true solo si hay un usuario con perfil. Ignora los toques
+  /// repetidos mientras haya un acceso en curso.
+  Future<bool> _entrar(
+    Future<Map<String, dynamic>?> Function() acceso, {
+    bool google = false,
+  }) async {
+    if (_isLoading) return false;
     _isLoading = true;
+    _isGoogleLoading = google;
     _errorMessage = '';
     _currentUser = null;
     notifyListeners();
 
     try {
-      // Caso de uso de Google para iniciar sesión
-      final userResult = await _loginWithGoogleUseCase.call();
-
-      _currentUser = userResult;
-      _isLoading = false;
-      notifyListeners();
-      return true;
+      _currentUser = await acceso();
+      if (_currentUser == null) {
+        _errorMessage =
+            'No se completó el acceso con Google. Inténtalo de nuevo.';
+      }
+    } on AuthFailure catch (e) {
+      _errorMessage = e.message;
     } catch (e) {
-      _errorMessage = e.toString().replaceAll('Exception: ', '');
+      debugPrint('Error inesperado al iniciar sesión: ${e.runtimeType}');
+      _errorMessage = 'No pudimos iniciar sesión. Inténtalo de nuevo.';
+    } finally {
       _isLoading = false;
+      _isGoogleLoading = false;
       notifyListeners();
-      return false;
     }
+    return _currentUser != null;
   }
 }

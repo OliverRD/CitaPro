@@ -13,6 +13,7 @@ class AdminInfoModel extends AdminInfoEntity {
 
 class ProximaCitaModel extends ProximaCitaEntity {
   const ProximaCitaModel({
+    required super.idCita,
     required super.hora,
     required super.servicio,
     required super.cliente,
@@ -21,14 +22,16 @@ class ProximaCitaModel extends ProximaCitaEntity {
 
   factory ProximaCitaModel.fromJson(Map<String, dynamic> json) {
     final hora = json['hora'].toString().substring(0, 5);
-    final servicios = json['detalle_cita'] as List?;
-    final servicio = servicios != null && servicios.isNotEmpty
-        ? servicios.first['servicios']['nombre']
-        : 'Servicio';
-    final cliente = json['usuarios']['nombreUser'] ?? 'Cliente';
+    final servicios = [
+      for (final d in json['detalle_cita'] as List? ?? [])
+        if (d['servicios']?['nombre'] case final String nombre) nombre,
+    ];
+    final servicio = servicios.isEmpty ? 'Servicio' : servicios.join(', ');
+    final cliente = json['usuarios']?['nombreUser'] ?? 'Cliente';
     final estado = json['estado'] ?? 'pendiente';
 
     return ProximaCitaModel(
+      idCita: json['id_cita'] as int,
       hora: hora,
       servicio: servicio,
       cliente: cliente,

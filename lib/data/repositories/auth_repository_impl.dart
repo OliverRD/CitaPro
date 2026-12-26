@@ -1,5 +1,8 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:google_sign_in/google_sign_in.dart';
 import '../../domain/repositories/auth_repository.dart';
 
 class AuthRepositoryImpl implements AuthRepository {
@@ -7,40 +10,38 @@ class AuthRepositoryImpl implements AuthRepository {
 
   AuthRepositoryImpl(this._supabaseClient);
 
+  static const _redirectMovil = 'io.supabase.citapro://login-callback/';
+
+  /// Tiempo máximo para completar el acceso en el navegador.
+  static const _esperaGoogle = Duration(minutes: 3);
+
+  /// Margen para recibir la sesión tras volver a la app; si no llega, se
+  /// entiende que el usuario cerró el navegador.
+  static const _margenAlVolver = Duration(seconds: 10);
+
+  GoTrueClient get _auth => _supabaseClient.auth;
+
   @override
   Future<Map<String, dynamic>> signInWithEmailAndPassword({
     required String email,
     required String password,
-  }) async {
-    try {
-      print('=== Intentando login: $email ===');
-
-      final AuthResponse response = await _supabaseClient.auth
-          .signInWithPassword(email: email, password: password);
-
-      final userUuid = response.user?.id;
-      if (userUuid == null) {
-        throw Exception('No se obtuvo el UUID del usuario.');
+  }) => _protegido(
+    'login',
+    'No pudimos iniciar sesión. Revisa tu conexión e inténtalo de nuevo.',
+    () async {
+      final response = await _auth.signInWithPassword(
+        email: email,
+        password: password,
+      );
+      final user = response.user;
+      if (user == null) {
+        throw const AuthFailure(
+          'No pudimos iniciar sesión. Inténtalo otra vez.',
+        );
       }
-
-      final List<Map<String, dynamic>> data = await _supabaseClient
-          .from('usuarios')
-          .select()
-          .eq('auth_id', userUuid);
-
-      if (data.isEmpty) {
-        throw Exception('Perfil de usuario no encontrado.');
-      }
-
-      return data.first;
-    } on AuthException catch (e) {
-      print('Error Auth Login: ${e.message}');
-      throw Exception(e.message);
-    } catch (e) {
-      print('Error Inesperado Login: $e');
-      throw Exception('Ocurrió un error inesperado al iniciar sesión.');
-    }
-  }
+      return _cargarPerfil(user.id);
+    },
+  );
 
   @override
   Future<void> signUp({
@@ -49,64 +50,186 @@ class AuthRepositoryImpl implements AuthRepository {
     required String email,
     required String password,
     required String cellphone,
-  }) async {
-    try {
-      print('=== Iniciando registro Auth: $email ===');
-
-      await _supabaseClient.auth.signUp(
+  }) => _protegido(
+    'registro',
+    'No pudimos crear tu cuenta. Revisa tu conexión e inténtalo de nuevo.',
+    () async {
+      // Un trigger de la base de datos crea la fila en `usuarios`.
+      final response = await _auth.signUp(
         email: email,
         password: password,
         data: {'full_name': name, 'cedula': cedula, 'cellphone': cellphone},
       );
 
-      print(
-        'Usuario registrado en Auth de forma limpia. El Trigger gestiona la tabla usuarios.',
-      );
-    } on AuthException catch (e) {
-      print('Error Auth Registro: ${e.message}');
-      throw Exception(e.message);
-    } catch (e) {
-      print('Error Inesperado Registro: $e');
-      throw Exception('Error al registrar usuario.');
-    }
-  }
+      // Con la confirmación por correo activa, Supabase no da error si el
+      // correo ya existe: devuelve un usuario sin identidades.
+      if (response.session == null &&
+          (response.user?.identities?.isEmpty ?? false)) {
+        throw const AuthFailure(_correoRegistrado);
+      }
+    },
+  );
 
   @override
-  Future<Map<String, dynamic>?> signInWithGoogle() async {
+  Future<Map<String, dynamic>?> signInWithGoogle() => _protegido(
+    'google',
+    'No pudimos conectar con Google. Revisa tu conexión e inténtalo de nuevo.',
+    () async {
+      final session = await _esperarSesionGoogle();
+      return session == null ? null : _cargarPerfil(session.user.id);
+    },
+  );
+
+  /// Abre Google y espera la sesión. Devuelve `null` si el usuario cancela.
+  Future<Session?> _esperarSesionGoogle() async {
+    final resultado = Completer<Session?>();
+    var escuchando = false;
+    var salioDeLaApp = false;
+    Timer? margen;
+
+    void completar(Session? session) {
+      if (!resultado.isCompleted) resultado.complete(session);
+    }
+
+    final suscripcion = _auth.onAuthStateChange.listen(
+      (estado) {
+        if (escuchando &&
+            estado.event == AuthChangeEvent.signedIn &&
+            estado.session != null) {
+          completar(estado.session);
+        }
+      },
+      onError: (Object error, StackTrace stack) {
+        if (escuchando && !resultado.isCompleted) {
+          resultado.completeError(error, stack);
+        }
+      },
+    );
+
+    final cicloDeVida = AppLifecycleListener(
+      onHide: () {
+        salioDeLaApp = true;
+        margen?.cancel();
+      },
+      onResume: () {
+        if (!salioDeLaApp) return;
+        margen?.cancel();
+        margen = Timer(_margenAlVolver, () => completar(null));
+      },
+    );
+
     try {
-      print('=== Iniciando Auth con Google en Supabase ===');
+      // onAuthStateChange repite todos los eventos anteriores al suscribirse.
+      // Se dejan pasar para no confundir un acceso antiguo con el nuevo.
+      await Future<void>.delayed(Duration.zero);
+      escuchando = true;
 
-      final googleSignIn = GoogleSignIn.instance;
-      await googleSignIn.signOut();
-
-      final bool iniciado = await _supabaseClient.auth.signInWithOAuth(
-        OAuthProvider.google,
-        redirectTo: 'io.supabase.citapro://login-callback/',
+      final respuesta = resultado.future.timeout(
+        _esperaGoogle,
+        onTimeout: () => throw const AuthFailure(
+          'Google tardó demasiado en responder. Inténtalo de nuevo.',
+        ),
       );
+      // Evita un error sin capturar si falla antes del await de abajo.
+      respuesta.ignore();
 
-      if (!iniciado) return null;
-
-      await Future.delayed(const Duration(milliseconds: 1500));
-
-      final User? user = _supabaseClient.auth.currentUser;
-      if (user == null) return null;
-
-      final List<Map<String, dynamic>> data = await _supabaseClient
-          .from('usuarios')
-          .select()
-          .eq('auth_id', user.id);
-
-      if (data.isNotEmpty) {
-        return data.first;
+      final abierto = await _auth.signInWithOAuth(
+        OAuthProvider.google,
+        redirectTo: kIsWeb ? null : _redirectMovil,
+        // El navegador externo permite detectar que el usuario vuelve sin
+        // completar el acceso.
+        authScreenLaunchMode: kIsWeb
+            ? LaunchMode.platformDefault
+            : LaunchMode.externalApplication,
+      );
+      if (!abierto) {
+        throw const AuthFailure(
+          'No pudimos abrir Google. Revisa que tengas un navegador instalado.',
+        );
       }
 
-      return null;
-    } on AuthException catch (e) {
-      print('Error Auth Google: ${e.message}');
-      throw Exception(e.message);
-    } catch (e) {
-      print('Error inesperado en Google Sign In: $e');
-      throw Exception('Ocurrió un error inesperado al conectar con Google.');
+      return await respuesta;
+    } finally {
+      margen?.cancel();
+      cicloDeVida.dispose();
+      await suscripcion.cancel();
+      completar(null);
     }
   }
+
+  /// Carga el perfil del usuario ya autenticado. Si no se puede usar, cierra la
+  /// sesión para que no quede abierta tras mostrar un error.
+  Future<Map<String, dynamic>> _cargarPerfil(String authId) async {
+    try {
+      final perfil = await _supabaseClient
+          .from('usuarios')
+          .select()
+          .eq('auth_id', authId)
+          .limit(1)
+          .maybeSingle();
+
+      if (perfil == null) {
+        throw const AuthFailure(
+          'Tu cuenta no tiene un perfil en CitaPro. Contacta con soporte.',
+        );
+      }
+      if (!const [null, 1, 2, 3].contains(perfil['id_rol'])) {
+        throw const AuthFailure(
+          'Tu cuenta no tiene permiso para entrar. Contacta con soporte.',
+        );
+      }
+      return perfil;
+    } catch (_) {
+      try {
+        await _auth.signOut(scope: SignOutScope.local);
+      } catch (e) {
+        debugPrint('Error al cerrar la sesión: ${e.runtimeType}');
+      }
+      rethrow;
+    }
+  }
+
+  /// Convierte cualquier error en [AuthFailure]. En consola solo se escriben el
+  /// tipo y el código, nunca el mensaje, que puede llevar datos personales.
+  Future<T> _protegido<T>(
+    String operacion,
+    String mensajeGenerico,
+    Future<T> Function() accion,
+  ) async {
+    try {
+      return await accion();
+    } on AuthFailure {
+      rethrow;
+    } on AuthException catch (e) {
+      debugPrint('Error de $operacion: ${e.runtimeType} (${e.code})');
+      throw AuthFailure(_mensaje(e) ?? mensajeGenerico);
+    } on PostgrestException catch (e) {
+      debugPrint('Error de $operacion: PostgrestException (${e.code})');
+      throw AuthFailure(mensajeGenerico);
+    } catch (e) {
+      debugPrint('Error de $operacion: ${e.runtimeType}');
+      throw AuthFailure(mensajeGenerico);
+    }
+  }
+
+  static const _correoRegistrado =
+      'Este correo ya está registrado. Inicia sesión con él.';
+
+  static String? _mensaje(AuthException e) => switch (e.code) {
+    'invalid_credentials' => 'El correo o la contraseña no son correctos.',
+    'email_not_confirmed' =>
+      'Confirma tu correo con el enlace que te enviamos y vuelve a entrar.',
+    'user_already_exists' || 'email_exists' => _correoRegistrado,
+    'weak_password' => 'Elige una contraseña más larga o difícil de adivinar.',
+    'email_address_invalid' || 'validation_failed' =>
+      'Revisa el correo y los demás datos, e inténtalo de nuevo.',
+    'over_request_rate_limit' || 'over_email_send_rate_limit' =>
+      'Hiciste demasiados intentos. Espera unos minutos y prueba otra vez.',
+    'user_banned' => 'Tu cuenta está suspendida. Contacta con soporte.',
+    'signup_disabled' => 'Por ahora no se pueden crear cuentas nuevas.',
+    'access_denied' => 'No diste permiso a Google. Inténtalo de nuevo.',
+    'unexpected_failure' =>
+      'El servicio no pudo completar la solicitud. Revisa tus datos e inténtalo de nuevo.',
+    _ => null,
+  };
 }

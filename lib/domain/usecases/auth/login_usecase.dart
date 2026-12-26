@@ -5,13 +5,20 @@ class LoginUseCase {
 
   LoginUseCase(this.repository);
 
-  Future<Map<String, dynamic>> call({required String email, required String password}) async {
-    if (email.isEmpty || !email.contains('@')) {
-      throw Exception('Por favor, ingresa un correo electrónico válido.');
+  Future<Map<String, dynamic>> call({
+    required String email,
+    required String password,
+  }) async {
+    final correo = email.trim();
+    if (!correo.contains('@')) {
+      throw const AuthFailure('Escribe un correo electrónico válido.');
     }
-    if (password.isEmpty || password.length < 6) {
-      throw Exception('La contraseña debe tener al menos 6 caracteres.');
+    if (password.isEmpty) {
+      throw const AuthFailure('Escribe tu contraseña.');
     }
-    return await repository.signInWithEmailAndPassword(email: email, password: password);
+    return repository.signInWithEmailAndPassword(
+      email: correo,
+      password: password,
+    );
   }
 }

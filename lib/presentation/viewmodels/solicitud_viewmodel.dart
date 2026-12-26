@@ -18,79 +18,82 @@ class SolicitudViewModel extends ChangeNotifier {
   final provinciaController = TextEditingController();
   final referenciaController = TextEditingController();
 
-  String? imagenUrl;
   bool isLoading = false;
   String? error;
   bool enviado = false;
+  bool _disposed = false;
 
-  bool get paso1Valido =>
-      nombreController.text.trim().isNotEmpty &&
-      descripcionController.text.trim().length >= 20;
+  List<TextEditingController> get _controllers => [
+    nombreController,
+    telefonoController,
+    descripcionController,
+    instagramController,
+    facebookController,
+    whatsappController,
+    tiktokController,
+    direccionController,
+    ciudadController,
+    provinciaController,
+    referenciaController,
+  ];
 
-  bool get paso2Valido =>
-      direccionController.text.trim().isNotEmpty &&
-      ciudadController.text.trim().isNotEmpty &&
-      provinciaController.text.trim().isNotEmpty;
+  /// Hay datos escritos que se perderían al salir.
+  bool get tieneDatos => _controllers.any((c) => c.text.trim().isNotEmpty);
 
-  void notify() => notifyListeners();
+  static String? _opcional(TextEditingController controller) {
+    final texto = controller.text.trim();
+    return texto.isEmpty ? null : texto;
+  }
 
-  Future<void> enviarSolicitud({
-    required int idUsuario,
-    required int idCategoria,
-  }) async {
+  /// Envía la solicitud del usuario con sesión iniciada. El resultado queda en
+  /// [enviado] o en [error].
+  Future<void> enviarSolicitud({required int idCategoria}) async {
+    if (isLoading || enviado) return;
     isLoading = true;
     error = null;
     notifyListeners();
 
     try {
+      final idUsuario = await _repository.obtenerIdUsuario();
+      if (idUsuario == null) {
+        error = 'No encontramos tu sesión. Cierra sesión y vuelve a entrar.';
+        return;
+      }
+
       await _repository.crearSolicitud(
         SolicitudEntity(
           idUsuario: idUsuario,
           idCategoria: idCategoria,
           nombreNegocio: nombreController.text.trim(),
           descripcion: descripcionController.text.trim(),
-          instagram: instagramController.text.trim().isEmpty
-              ? null
-              : instagramController.text.trim(),
-          facebook: facebookController.text.trim().isEmpty
-              ? null
-              : facebookController.text.trim(),
-          whatsapp: whatsappController.text.trim().isEmpty
-              ? null
-              : whatsappController.text.trim(),
-          tiktok: tiktokController.text.trim().isEmpty
-              ? null
-              : tiktokController.text.trim(),
-          telefono: telefonoController.text.trim(),
-          imagen: imagenUrl,
+          instagram: _opcional(instagramController),
+          facebook: _opcional(facebookController),
+          whatsapp: _opcional(whatsappController),
+          tiktok: _opcional(tiktokController),
+          telefono: _opcional(telefonoController),
           direccion: direccionController.text.trim(),
           ciudad: ciudadController.text.trim(),
           provincia: provinciaController.text.trim(),
-          referencia: referenciaController.text.trim(),
+          referencia: _opcional(referenciaController),
         ),
       );
       enviado = true;
     } catch (e) {
-      error = 'Error al enviar la solicitud. Intenta de nuevo.';
+      debugPrint('Error al enviar la solicitud: ${e.runtimeType}');
+      error =
+          'No pudimos enviar tu solicitud. Revisa tu conexión e inténtalo de nuevo.';
     } finally {
       isLoading = false;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
   }
 
   @override
   void dispose() {
-    nombreController.dispose();
-    telefonoController.dispose();
-    descripcionController.dispose();
-    instagramController.dispose();
-    facebookController.dispose();
-    whatsappController.dispose();
-    tiktokController.dispose();
-    direccionController.dispose();
-    ciudadController.dispose();
-    provinciaController.dispose();
-    referenciaController.dispose();
+    _disposed = true;
+    for (final controller in _controllers) {
+      controller.dispose();
+    }
     super.dispose();
   }
 }

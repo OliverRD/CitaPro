@@ -1,6 +1,42 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_application_1/core/theme/app_theme.dart';
+import 'package:flutter_application_1/presentation/widgets/app_widgets.dart';
+import 'package:flutter_application_1/presentation/widgets/client/negocio_card.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'bookings_view.dart';
+
+class _Negocio {
+  final int id;
+  final String nombre;
+  final String? categoria;
+  final String? descripcion;
+  final String? imagen;
+  final num? precioDesde;
+
+  /// Nombre, categoría y servicios sin tildes ni mayúsculas.
+  final String busqueda;
+
+  const _Negocio({
+    required this.id,
+    required this.nombre,
+    this.categoria,
+    this.descripcion,
+    this.imagen,
+    this.precioDesde,
+    required this.busqueda,
+  });
+}
+
+String _normalizar(String texto) {
+  const tildes = {'á': 'a', 'é': 'e', 'í': 'i', 'ó': 'o', 'ú': 'u', 'ü': 'u'};
+  return texto.trim().toLowerCase().replaceAllMapped(
+    RegExp('[áéíóúü]'),
+    (m) => tildes[m[0]]!,
+  );
+}
+
+String? _texto(Object? valor) =>
+    valor is String && valor.trim().isNotEmpty ? valor.trim() : null;
 
 class HomeView extends StatefulWidget {
   const HomeView({super.key});
@@ -11,17 +47,20 @@ class HomeView extends StatefulWidget {
 
 class _HomeViewState extends State<HomeView> {
   final _supabase = Supabase.instance.client;
-  String _selectedCategory = 'Todos';
-  String _searchQuery = '';
   final _searchController = TextEditingController();
 
-  final List<Map<String, dynamic>> _categories = [
-    {'name': 'Todos', 'icon': Icons.grid_view_rounded},
-    {'name': 'Barbería', 'icon': Icons.content_cut_rounded},
-    {'name': 'Spa', 'icon': Icons.spa_rounded},
-    {'name': 'Salón', 'icon': Icons.face_rounded},
-    {'name': 'Masajes', 'icon': Icons.dry_cleaning_rounded},
-  ];
+  List<_Negocio> _negocios = [];
+  List<String> _categorias = [];
+  String? _categoria; // null: todas
+  bool _isLoading = true;
+  bool _error = false;
+  int _carga = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _cargar();
+  }
 
   @override
   void dispose() {
@@ -29,523 +68,257 @@ class _HomeViewState extends State<HomeView> {
     super.dispose();
   }
 
-  Future<List<Map<String, dynamic>>> _fetchNegociosFromSupabase() async {
+  /// Datos que completan la lista: si fallan, los negocios se muestran igual.
+  Future<List<Map<String, dynamic>>> _opcional(
+    PostgrestFilterBuilder<List<Map<String, dynamic>>> consulta,
+  ) async {
     try {
-      final response = await _supabase.from('negocio').select('*');
-      
-      if (response.isNotEmpty) {
-        debugPrint('--- DEBUG SUPABASE ---');
-        debugPrint('Columnas detectadas: ${response.first.keys.toList()}');
-        debugPrint('Primer registro completo: ${response.first}');
-      }
-      
-      return List<Map<String, dynamic>>.from(response);
+      return await consulta;
     } catch (e) {
-      debugPrint('Error: $e');
-      return [];
+      debugPrint('Error cargando datos de los negocios: $e');
+      return const [];
     }
+  }
+
+  Future<void> _cargar() async {
+    final carga = ++_carga;
+    setState(() {
+      _isLoading = true;
+      _error = false;
+    });
+
+    try {
+      final (negocios, categorias, servicios) = await (
+        _supabase.from('negocio').select().then((filas) => filas),
+        _opcional(
+          _supabase.from('categorias').select('id_categoria, "nombreCateg"'),
+        ),
+        _opcional(
+          _supabase
+              .from('servicios')
+              .select('id_negocio, nombre, precio')
+              .eq('activo', true),
+        ),
+      ).wait;
+      if (!mounted || carga != _carga) return;
+
+      final nombreCategoria = {
+        for (final c in categorias) c['id_categoria']: _texto(c['nombreCateg']),
+      };
+      final serviciosDe = <Object?, List<Map<String, dynamic>>>{};
+      for (final s in servicios) {
+        serviciosDe.putIfAbsent(s['id_negocio'], () => []).add(s);
+      }
+
+      _negocios = [
+        for (final n in negocios)
+          _crearNegocio(
+            n,
+            _texto(n['categoria']) ?? nombreCategoria[n['id_categoria']],
+            serviciosDe[n['id_negocio']] ?? const [],
+          ),
+      ];
+      // Solo las categorías que tienen negocios, para que ningún filtro
+      // conocido quede vacío.
+      _categorias =
+          {
+            for (final n in _negocios)
+              if (n.categoria != null) _normalizar(n.categoria!): n.categoria!,
+          }.values.toList()..sort(
+            (a, b) => _normalizar(a).compareTo(_normalizar(b)),
+          );
+      if (!_categorias.contains(_categoria)) _categoria = null;
+    } catch (e) {
+      if (!mounted || carga != _carga) return;
+      _error = true;
+      debugPrint('Error cargando negocios: $e');
+    }
+    setState(() => _isLoading = false);
+  }
+
+  static _Negocio _crearNegocio(
+    Map<String, dynamic> fila,
+    String? categoria,
+    List<Map<String, dynamic>> servicios,
+  ) {
+    final nombre = _texto(fila['nombre']) ?? 'Negocio';
+    final precios = [for (final s in servicios) ?s['precio'] as num?]..sort();
+    return _Negocio(
+      id: fila['id_negocio'] as int,
+      nombre: nombre,
+      categoria: categoria,
+      descripcion: _texto(fila['descripcion']),
+      imagen: _texto(fila['imagen']),
+      precioDesde: precios.firstOrNull,
+      busqueda: _normalizar(
+        [
+          nombre,
+          ?categoria,
+          for (final s in servicios) ?_texto(s['nombre']),
+        ].join(' '),
+      ),
+    );
+  }
+
+  List<_Negocio> get _visibles {
+    final palabras = _normalizar(_searchController.text).split(RegExp(r'\s+'));
+    final categoria = _categoria == null ? null : _normalizar(_categoria!);
+    return _negocios
+        .where(
+          (n) =>
+              (categoria == null ||
+                  _normalizar(n.categoria ?? '') == categoria) &&
+              palabras.every(n.busqueda.contains),
+        )
+        .toList();
+  }
+
+  void _limpiarFiltros() => setState(() {
+    _searchController.clear();
+    _categoria = null;
+  });
+
+  void _reservar(_Negocio negocio) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            BookingsView(idNegocio: negocio.id, nombreNegocio: negocio.nombre),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final visibles = _visibles;
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
-        backgroundColor: Colors.white,
-        elevation: 0,
-        scrolledUnderElevation: 0,
         automaticallyImplyLeading: false,
-        title: Row(
-          mainAxisAlignment: MainAxisAlignment.start,
-          children: [
-            RichText(
-              text: const TextSpan(
-                children: [
-                  TextSpan(
-                    text: 'Cita',
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.normal,
-                      color: Color(0xFF1E293B),
+        title: const Text('CitaPro'),
+      ),
+      body: _isLoading && _negocios.isEmpty
+          ? const Center(
+              child: CircularProgressIndicator(
+                semanticsLabel: 'Cargando negocios',
+              ),
+            )
+          : RefreshIndicator(
+              onRefresh: _cargar,
+              child: CustomScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                slivers: [
+                  if (_error)
+                    SliverToBoxAdapter(
+                      child: MessageState.error(
+                        title: 'No pudimos cargar los negocios',
+                        onRetry: _cargar,
+                      ),
+                    )
+                  else if (_negocios.isEmpty)
+                    const SliverToBoxAdapter(
+                      child: MessageState(
+                        icon: Icons.storefront_outlined,
+                        title: 'Aún no hay negocios',
+                        message: 'Vuelve pronto para reservar tu cita.',
+                      ),
                     ),
-                  ),
-                  TextSpan(
-                    text: 'Pro',
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF4F46E5),
-                    ),
-                  ),
+                  if (_negocios.isNotEmpty) ...[
+                    SliverToBoxAdapter(child: _filtros()),
+                    if (visibles.isEmpty)
+                      SliverToBoxAdapter(
+                        child: MessageState(
+                          icon: Icons.search_off_rounded,
+                          title: 'No encontramos negocios',
+                          message: 'Prueba con otra búsqueda o categoría.',
+                          actionLabel: 'Quitar filtros',
+                          onAction: _limpiarFiltros,
+                        ),
+                      )
+                    else
+                      SliverPadding(
+                        padding: const EdgeInsets.all(AppSpacing.md),
+                        sliver: SliverList.separated(
+                          itemCount: visibles.length,
+                          separatorBuilder: (_, _) =>
+                              const SizedBox(height: AppSpacing.md),
+                          itemBuilder: (_, i) {
+                            final n = visibles[i];
+                            return NegocioCard(
+                              nombre: n.nombre,
+                              categoria: n.categoria,
+                              descripcion: n.descripcion,
+                              imagen: n.imagen,
+                              precioDesde: n.precioDesde,
+                              onTap: () => _reservar(n),
+                            );
+                          },
+                        ),
+                      ),
+                  ],
                 ],
               ),
             ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(
-              Icons.notifications_none_outlined,
-              color: Color(0xFF64748B),
-              size: 26,
-            ),
-            onPressed: () {},
+    );
+  }
+
+  Widget _filtros() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(AppSpacing.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  '¿Qué quieres reservar?',
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              TextField(
+                controller: _searchController,
+                onChanged: (_) => setState(() {}),
+                textInputAction: TextInputAction.search,
+                decoration: InputDecoration(
+                  labelText: 'Buscar negocio o servicio',
+                  prefixIcon: const Icon(Icons.search_rounded),
+                  suffixIcon: _searchController.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Borrar búsqueda',
+                          icon: const Icon(Icons.close_rounded),
+                          onPressed: () => setState(_searchController.clear),
+                        ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 12),
-        ],
-      ),
-      body: FutureBuilder<List<Map<String, dynamic>>>(
-        future: _fetchNegociosFromSupabase(),
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(
-              child: CircularProgressIndicator(color: Color(0xFF4F46E5)),
-            );
-          }
-
-          if (snapshot.hasError) {
-            return const Center(
-              child: Text('Error al cargar los negocios reales.'),
-            );
-          }
-
-          final listadoNegocios = snapshot.data ?? [];
-
-          final servicesToShow = listadoNegocios.where((service) {
-            String limpiarTexto(String texto) {
-              return texto
-                  .toLowerCase()
-                  .trim()
-                  .replaceAll('á', 'a')
-                  .replaceAll('é', 'e')
-                  .replaceAll('í', 'i')
-                  .replaceAll('ó', 'o')
-                  .replaceAll('ú', 'u');
-            }
-
-            final matchesCategory = _selectedCategory == 'Todos' ||
-                limpiarTexto(service['categoria'] ?? '') == limpiarTexto(_selectedCategory);
-
-            final matchesSearch = (service['nombre'] ?? '')
-                .toString()
-                .toLowerCase()
-                .contains(_searchQuery.toLowerCase());
-
-            return matchesCategory && matchesSearch;
-          }).toList();
-
-          return SingleChildScrollView(
-            physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.all(24.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+        ),
+        if (_categorias.length > 1)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+            child: Row(
               children: [
-                const Text(
-                  'Encuentra y Reserva',
-                  style: TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF0F172A),
-                    letterSpacing: -0.5,
-                  ),
-                ),
-                const Text(
-                  'Los Mejores Servicios',
-                  style: TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF0061FF),
-                    letterSpacing: -0.5,
-                  ),
-                ),
-                const SizedBox(height: 20),
-
-                Container(
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.02),
-                        blurRadius: 10,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: TextField(
-                    controller: _searchController,
-                    onChanged: (value) {
-                      setState(() {
-                        _searchQuery = value;
-                      });
-                    },
-                    decoration: InputDecoration(
-                      hintText: 'Buscar servicios, barberías, salones...',
-                      hintStyle: const TextStyle(
-                        color: Color(0xFF94A3B8),
-                        fontSize: 14,
-                      ),
-                      prefixIcon: const Icon(
-                        Icons.search_rounded,
-                        color: Color(0xFF64748B),
-                      ),
-                      suffixIcon: _searchQuery.isNotEmpty
-                          ? IconButton(
-                              icon: const Icon(
-                                Icons.clear_rounded,
-                                color: Color(0xFF64748B),
-                              ),
-                              onPressed: () {
-                                setState(() {
-                                  _searchController.clear();
-                                  _searchQuery = '';
-                                });
-                              },
-                            )
-                          : Container(
-                              margin: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFEFF6FF),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: const Icon(
-                                Icons.tune_rounded,
-                                color: Color(0xFF0061FF),
-                                size: 20,
-                              ),
-                            ),
-                      border: InputBorder.none,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 14),
+                for (final c in [null, ..._categorias])
+                  Padding(
+                    padding: const EdgeInsets.only(right: AppSpacing.sm),
+                    child: ChoiceChip(
+                      label: Text(c ?? 'Todos'),
+                      selected: _categoria == c,
+                      materialTapTargetSize: MaterialTapTargetSize.padded,
+                      onSelected: (_) => setState(() => _categoria = c),
                     ),
                   ),
-                ),
-                const SizedBox(height: 28),
-
-                SizedBox(
-                  height: 44,
-                  child: ListView.builder(
-                    scrollDirection: Axis.horizontal,
-                    physics: const BouncingScrollPhysics(),
-                    itemCount: _categories.length,
-                    itemBuilder: (context, index) {
-                      final cat = _categories[index];
-                      final isSelected = _selectedCategory == cat['name'];
-                      return GestureDetector(
-                        onTap: () {
-                          setState(() {
-                            _selectedCategory = cat['name'];
-                          });
-                        },
-                        child: Container(
-                          margin: const EdgeInsets.only(right: 10),
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          decoration: BoxDecoration(
-                            color: isSelected
-                                ? const Color(0xFF0061FF)
-                                : Colors.white,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: isSelected
-                                  ? Colors.transparent
-                                  : const Color(0xFFE2E8F0),
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                cat['icon'],
-                                size: 16,
-                                color: isSelected
-                                    ? Colors.white
-                                    : const Color(0xFF64748B),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                cat['name'],
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: isSelected
-                                      ? FontWeight.bold
-                                      : FontWeight.w500,
-                                  color: isSelected
-                                      ? Colors.white
-                                      : const Color(0xFF1E293B),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(height: 32),
-
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      'Recomendado para ti',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF0F172A),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: () {},
-                      child: const Text(
-                        'Ver todos',
-                        style: TextStyle(
-                          color: Color(0xFF0061FF),
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-
-                servicesToShow.isEmpty
-                    ? const Center(
-                        child: Padding(
-                          padding: EdgeInsets.only(top: 40.0),
-                          child: Text(
-                            'No se encontraron servicios en esta categoría',
-                            style: TextStyle(
-                              color: Color(0xFF64748B),
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ),
-                      )
-                    : ListView.builder(
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        itemCount: servicesToShow.length,
-                        itemBuilder: (context, index) {
-                          final service = servicesToShow[index];
-                          return Container(
-                            margin: const EdgeInsets.only(bottom: 16),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(24),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withOpacity(0.02),
-                                  blurRadius: 10,
-                                  offset: const Offset(0, 4),
-                                ),
-                              ],
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Stack(
-                                  children: [
-                                    ClipRRect(
-                                      borderRadius: const BorderRadius.only(
-                                        topLeft: Radius.circular(24),
-                                        topRight: Radius.circular(24),
-                                      ),
-                                      child: Image.network(
-                                        service['imagen'] ??
-                                            'https://images.unsplash.com/photo-1503951914875-452162b0f3f1?w=400',
-                                        height: 160,
-                                        width: double.infinity,
-                                        fit: BoxFit.cover,
-                                        errorBuilder:
-                                            (context, error, stackTrace) =>
-                                                Container(
-                                          height: 160,
-                                          color: Colors.grey[200],
-                                          child: const Icon(
-                                            Icons.broken_image,
-                                            color: Colors.grey,
-                                            size: 40,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    Positioned(
-                                      top: 14,
-                                      right: 14,
-                                      child: CircleAvatar(
-                                        backgroundColor: Colors.white
-                                            .withOpacity(0.9),
-                                        radius: 18,
-                                        child: const Icon(
-                                          Icons.favorite_border_rounded,
-                                          color: Color(0xFFEF4444),
-                                          size: 20,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                Padding(
-                                  padding: const EdgeInsets.all(16.0),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 10,
-                                              vertical: 4,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: const Color(0xFFF1F5F9),
-                                              borderRadius:
-                                                  BorderRadius.circular(8),
-                                            ),
-                                            child: const Text(
-                                              'Disponible',
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.bold,
-                                                color: Color(0xFF64748B),
-                                              ),
-                                            ),
-                                          ),
-                                          const Row(
-                                            children: [
-                                              Icon(
-                                                Icons.star_rounded,
-                                                color: Colors.amber,
-                                                size: 18,
-                                              ),
-                                              SizedBox(width: 2),
-                                              Text(
-                                                '4.9',
-                                                style: TextStyle(
-                                                  fontSize: 13,
-                                                  fontWeight: FontWeight.bold,
-                                                  color: Color(0xFF1E293B),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 10),
-                                      Text(
-                                        service['nombre'] ??
-                                            'Establecimiento CitaPro',
-                                        style: const TextStyle(
-                                          fontSize: 18,
-                                          fontWeight: FontWeight.bold,
-                                          color: Color(0xFF0F172A),
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        service['descripcion'] ??
-                                            'Servicios profesionales garantizados.',
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          color: Color(0xFF94A3B8),
-                                        ),
-                                      ),
-                                      const Divider(
-                                        height: 24,
-                                        color: Color(0xFFF1F5F9),
-                                      ),
-                                      Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              const Text(
-                                                'Desde',
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  color: Color(0xFF94A3B8),
-                                                ),
-                                              ),
-                                              Text(
-                                                '\$25',
-                                                style: const TextStyle(
-                                                  fontSize: 18,
-                                                  fontWeight: FontWeight.bold,
-                                                  color: Color(0xFF0061FF),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                          ElevatedButton(
-                                            onPressed: () {
-                                              final idNegocio =
-                                                  service['id_negocio'] as int;
-                                              final nombreNegocio =
-                                                  service['nombre'] ??
-                                                      'Establecimiento';
-
-                                              Navigator.push(
-                                                context,
-                                                MaterialPageRoute(
-                                                  builder: (context) =>
-                                                      BookingsView(
-                                                    idNegocio: idNegocio,
-                                                    nombreNegocio:
-                                                        nombreNegocio,
-                                                  ),
-                                                ),
-                                              );
-
-                                              ScaffoldMessenger.of(context).showSnackBar(
-                                                SnackBar(
-                                                  content: Text(
-                                                    'Seleccionaste: $nombreNegocio. Redirigiendo...',
-                                                  ),
-                                                  backgroundColor: const Color(0xFF0061FF),
-                                                  duration: const Duration(seconds: 1),
-                                                ),
-                                              );
-                                            },
-                                            style: ElevatedButton.styleFrom(
-                                              backgroundColor: const Color(0xFF0061FF),
-                                              elevation: 0,
-                                              padding: const EdgeInsets.symmetric(
-                                                horizontal: 20,
-                                                vertical: 12,
-                                              ),
-                                              shape: RoundedRectangleBorder(
-                                                borderRadius:
-                                                    BorderRadius.circular(12),
-                                              ),
-                                            ),
-                                            child: const Text(
-                                              'Reservar Ya',
-                                              style: TextStyle(
-                                                color: Colors.white,
-                                                fontWeight: FontWeight.bold,
-                                                fontSize: 13,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
               ],
             ),
-          );
-        },
-      ),
+          ),
+      ],
     );
   }
 }

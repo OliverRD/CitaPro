@@ -41,8 +41,10 @@ class CitaAdminModel extends CitaAdminEntity {
       final servicio = d['servicios'] as Map<String, dynamic>? ?? {};
       final nombre = servicio['nombre'] ?? '';
       if (nombre.isNotEmpty) servicios.add(nombre);
-      duracionTotal += (servicio['duracion'] as int? ?? 30);
+      duracionTotal += (servicio['duracion'] as num?)?.toInt() ?? 30;
     }
+    // Misma regla que la reserva: sin detalle, la cita dura 30 minutos.
+    if (detalles.isEmpty) duracionTotal = 30;
 
     final servicioPrincipal = servicios.isNotEmpty
         ? servicios.first
@@ -60,7 +62,7 @@ class CitaAdminModel extends CitaAdminEntity {
       fechaCita: DateTime.parse(json['fecha_cita']),
       hora: (json['hora'] as String).substring(0, 5),
       estado: json['estado'] ?? 'pendiente',
-      total: (json['total'] as num).toDouble(),
+      total: (json['total'] as num?)?.toDouble() ?? 0,
       motivo: json['motivo_cancelacion'],
       horaInicioReal: json['hora_inicio_real'] != null
           ? (json['hora_inicio_real'] as String).substring(0, 5)

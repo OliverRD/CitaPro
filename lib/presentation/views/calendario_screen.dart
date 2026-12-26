@@ -1,368 +1,207 @@
+import 'dart:math';
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
-import 'package:flutter_application_1/presentation/viewmodels/calendario_viewmodel.dart';
-import 'package:flutter_application_1/presentation/viewmodels/dashboard_viewmodel.dart';
+import 'package:flutter_application_1/core/theme/app_theme.dart';
 import 'package:flutter_application_1/domain/usecases/calendario_entity.dart';
+import 'package:flutter_application_1/presentation/viewmodels/calendario_viewmodel.dart';
+import 'package:flutter_application_1/presentation/viewmodels/citas_admin_viewmodel.dart';
+import 'package:flutter_application_1/presentation/widgets/admin/admin_comunes.dart';
+import 'package:flutter_application_1/presentation/widgets/admin/formato_admin.dart';
+import 'package:flutter_application_1/presentation/widgets/admin/tarjeta_cita_admin.dart';
+import 'package:flutter_application_1/presentation/widgets/app_widgets.dart';
 
-class CalendarioScreen extends StatefulWidget {
+/// Agenda del negocio por día. Muestra todas las citas, sea cual sea su hora.
+class CalendarioScreen extends StatelessWidget {
   const CalendarioScreen({super.key});
 
   @override
-  State<CalendarioScreen> createState() => _CalendarioScreenState();
+  Widget build(BuildContext context) => NegocioRequerido(
+    builder: (context, idNegocio) => _Agenda(idNegocio: idNegocio),
+  );
 }
 
-class _CalendarioScreenState extends State<CalendarioScreen> {
-  late CalendarioViewModel _viewModel;
+class _Agenda extends StatefulWidget {
+  final int idNegocio;
+  const _Agenda({required this.idNegocio});
 
+  @override
+  State<_Agenda> createState() => _AgendaState();
+}
+
+class _AgendaState extends State<_Agenda> {
   @override
   void initState() {
     super.initState();
-    _viewModel = CalendarioViewModel();
-    _cargarDatos();
-  }
-
-  Future<void> _cargarDatos() async {
-    final dashVM = Provider.of<DashboardViewModel>(context, listen: false);
-
-    if (dashVM.idNegocio == null) {
-      await dashVM.cargarDashboard();
-    }
-
-    if (dashVM.idNegocio != null) {
-      await _viewModel.cargarCitas(dashVM.idNegocio!);
-    }
-  }
-
-  @override
-  void dispose() {
-    _viewModel.dispose();
-    super.dispose();
+    // Tras el primer frame: cargar avisa a los widgets que se están creando.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        context.read<CalendarioViewModel>().cargarCitas(widget.idNegocio);
+      }
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    return ChangeNotifierProvider.value(
-      value: _viewModel,
-      child: Scaffold(
-        backgroundColor: const Color(0xFFEFF6FF),
-        body: SafeArea(
-          child: Consumer2<CalendarioViewModel, DashboardViewModel>(
-            builder: (context, vm, dashVM, _) {
-              // Espera a que el idNegocio esté disponible
-              if (dashVM.idNegocio == null) {
-                return const Center(
-                  child: CircularProgressIndicator(color: Color(0xFF2563EB)),
-                );
-              }
+    final vm = context.watch<CalendarioViewModel>();
+    Future<void> recargar() => vm.cargarCitas(widget.idNegocio);
 
-              return Column(
-                children: [
-                  _Encabezado(vm: vm, idNegocio: dashVM.idNegocio!),
-                  _SelectorDias(vm: vm, idNegocio: dashVM.idNegocio!),
-                  const SizedBox(height: 8),
-                  Expanded(
-                    child: vm.isLoading
-                        ? const Center(
-                            child: CircularProgressIndicator(
-                              color: Color(0xFF2563EB),
-                            ),
-                          )
-                        : vm.error != null
-                        ? Center(
-                            child: Text(
-                              vm.error!,
-                              style: GoogleFonts.poppins(
-                                color: Colors.redAccent,
-                              ),
-                            ),
-                          )
-                        : RefreshIndicator(
-                            color: const Color(0xFF2563EB),
-                            onRefresh: _cargarDatos,
-                            child: ListView.builder(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 20,
-                              ),
-                              itemCount: vm.horasDelDia.length,
-                              itemBuilder: (context, index) {
-                                final hora = vm.horasDelDia[index];
-                                final citasHora = vm.citasEnHora(hora);
-                                return _FilaHora(hora: hora, citas: citasHora);
-                              },
-                            ),
-                          ),
-                  ),
-                ],
-              );
-            },
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Agenda'),
+        actions: [
+          TextButton(
+            onPressed: () => vm.cambiarFecha(DateTime.now(), widget.idNegocio),
+            child: const Text('Hoy'),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _Encabezado extends StatelessWidget {
-  final CalendarioViewModel vm;
-  final int idNegocio;
-
-  const _Encabezado({required this.vm, required this.idNegocio});
-
-  String _nombreMes(int mes) {
-    const meses = [
-      'Enero',
-      'Febrero',
-      'Marzo',
-      'Abril',
-      'Mayo',
-      'Junio',
-      'Julio',
-      'Agosto',
-      'Septiembre',
-      'Octubre',
-      'Noviembre',
-      'Diciembre',
-    ];
-    return meses[mes - 1];
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(
-            '${_nombreMes(vm.fechaSeleccionada.month)} ${vm.fechaSeleccionada.year}',
-            style: GoogleFonts.poppins(
-              fontSize: 20,
-              fontWeight: FontWeight.w700,
-              color: const Color(0xFF1E3A8A),
-            ),
-          ),
-          Row(
-            children: [
-              _BotonNavMes(
-                icono: Icons.chevron_left,
-                onTap: () => vm.mesAnterior(idNegocio),
-              ),
-              const SizedBox(width: 4),
-              _BotonNavMes(
-                icono: Icons.chevron_right,
-                onTap: () => vm.mesSiguiente(idNegocio),
-              ),
-            ],
-          ),
+          const SizedBox(width: AppSpacing.sm),
         ],
       ),
-    );
-  }
-}
-
-class _BotonNavMes extends StatelessWidget {
-  final IconData icono;
-  final VoidCallback onTap;
-
-  const _BotonNavMes({required this.icono, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 32,
-        height: 32,
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(8),
-          boxShadow: [
-            BoxShadow(
-              color: const Color(0xFF2563EB).withOpacity(0.08),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
+      body: RefreshIndicator(
+        onRefresh: recargar,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(bottom: AppSpacing.md),
+          children: [
+            _SelectorFecha(vm: vm, idNegocio: widget.idNegocio),
+            Padding(
+              padding: const EdgeInsets.all(AppSpacing.md),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SectionTitle(
+                    vm.cargado && vm.citas.isNotEmpty
+                        ? '${formatFechaRelativa(vm.fechaSeleccionada)} '
+                              '(${contarCitas(vm.citas.length)})'
+                        : formatFechaRelativa(vm.fechaSeleccionada),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  if (vm.isLoading)
+                    const CargandoAdmin(etiqueta: 'Cargando citas del día')
+                  else if (!vm.cargado)
+                    MessageState.error(
+                      title: 'No pudimos cargar este día',
+                      onRetry: recargar,
+                    )
+                  else ...[
+                    if (vm.error != null) ...[
+                      AvisoActualizacion(mensaje: vm.error!, onRetry: recargar),
+                      const SizedBox(height: AppSpacing.sm),
+                    ],
+                    if (vm.citas.isEmpty)
+                      const MessageState(
+                        icon: Icons.event_available_outlined,
+                        title: 'No hay citas este día',
+                        message:
+                            'Elige otro día para ver su agenda. Las '
+                            'canceladas y rechazadas están en Citas.',
+                      ),
+                    ..._citasYHuecos(vm.citas),
+                  ],
+                ],
+              ),
             ),
           ],
         ),
-        child: Icon(icono, size: 20, color: const Color(0xFF2563EB)),
       ),
     );
   }
+
+  /// Las citas por hora, señalando los huecos de una hora o más entre ellas.
+  List<Widget> _citasYHuecos(List<CalendarioCitaEntity> citas) {
+    final widgets = <Widget>[];
+    // Fin más tardío hasta ahora: con varios profesionales se solapan citas.
+    int? ocupadoHasta;
+    for (final cita in citas) {
+      if (ocupadoHasta != null && cita.inicioMinutos - ocupadoHasta >= 60) {
+        widgets.add(_Hueco(minutos: cita.inicioMinutos - ocupadoHasta));
+      }
+      ocupadoHasta = max(ocupadoHasta ?? 0, cita.finMinutos);
+      widgets.add(
+        Padding(
+          padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+          child: _TarjetaAgenda(cita: cita, idNegocio: widget.idNegocio),
+        ),
+      );
+    }
+    return widgets;
+  }
 }
 
-class _SelectorDias extends StatelessWidget {
+class _SelectorFecha extends StatelessWidget {
   final CalendarioViewModel vm;
   final int idNegocio;
 
-  const _SelectorDias({required this.vm, required this.idNegocio});
+  const _SelectorFecha({required this.vm, required this.idNegocio});
 
   @override
   Widget build(BuildContext context) {
-    // Genera los días de la semana visible (7 días desde el lunes de la semana actual)
-    final hoy = vm.fechaSeleccionada;
-    final lunesDeEstaSemana = hoy.subtract(Duration(days: hoy.weekday - 1));
-    final dias = List.generate(
-      7,
-      (i) => lunesDeEstaSemana.add(Duration(days: i)),
-    );
-
-    const nombresDias = ['LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB', 'DOM'];
-
-    return Container(
-      height: 80,
-      margin: const EdgeInsets.symmetric(horizontal: 20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF2563EB).withOpacity(0.06),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-        children: List.generate(7, (i) {
-          final dia = dias[i];
-          final seleccionado =
-              dia.day == vm.fechaSeleccionada.day &&
-              dia.month == vm.fechaSeleccionada.month &&
-              dia.year == vm.fechaSeleccionada.year;
-          final esHoy =
-              dia.day == DateTime.now().day &&
-              dia.month == DateTime.now().month &&
-              dia.year == DateTime.now().year;
-
-          return GestureDetector(
-            onTap: () => vm.cambiarFecha(dia, idNegocio),
-            child: Container(
-              width: 40,
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              decoration: BoxDecoration(
-                color: seleccionado
-                    ? const Color(0xFF2563EB)
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    nombresDias[i],
-                    style: GoogleFonts.poppins(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w600,
-                      color: seleccionado
-                          ? Colors.white
-                          : const Color(0xFF94A3B8),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '${dia.day}',
-                    style: GoogleFonts.poppins(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: seleccionado
-                          ? Colors.white
-                          : esHoy
-                          ? const Color(0xFF2563EB)
-                          : const Color(0xFF1E3A8A),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        }),
-      ),
-    );
-  }
-}
-
-class _FilaHora extends StatelessWidget {
-  final int hora;
-  final List<CalendarioCitaEntity> citas;
-
-  const _FilaHora({required this.hora, required this.citas});
-
-  String _formatHora(int h) => '${h.toString().padLeft(2, '0')}:00';
-
-  @override
-  Widget build(BuildContext context) {
-    return IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    final text = Theme.of(context).textTheme;
+    final periodo = vm.vistaMes ? 'Mes' : 'Semana';
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+      child: Column(
         children: [
-          // Hora
-          SizedBox(
-            width: 52,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                _formatHora(hora),
-                style: GoogleFonts.poppins(
-                  fontSize: 12,
-                  color: const Color(0xFF94A3B8),
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-          ),
-
-          // Línea vertical
-          Column(
+          Row(
             children: [
-              const SizedBox(height: 20),
-              Container(
-                width: 1,
-                height: citas.isEmpty ? 50 : null,
-                color: const Color(0xFFE2E8F0),
+              IconButton(
+                tooltip: '$periodo anterior',
+                icon: const Icon(Icons.chevron_left_rounded),
+                onPressed: () => vm.vistaMes
+                    ? vm.mesAnterior(idNegocio)
+                    : vm.semanaAnterior(idNegocio),
               ),
-              if (citas.isNotEmpty)
-                Expanded(
-                  child: Container(width: 1, color: const Color(0xFFE2E8F0)),
+              Expanded(
+                child: Text(
+                  formatMes(vm.fechaSeleccionada),
+                  textAlign: TextAlign.center,
+                  style: text.titleMedium,
                 ),
+              ),
+              IconButton(
+                tooltip: '$periodo siguiente',
+                icon: const Icon(Icons.chevron_right_rounded),
+                onPressed: () => vm.vistaMes
+                    ? vm.mesSiguiente(idNegocio)
+                    : vm.semanaSiguiente(idNegocio),
+              ),
             ],
           ),
-
-          const SizedBox(width: 12),
-
-          // Contenido de la hora
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: citas.isEmpty
-                  ? Container(
-                      height: 50,
-                      margin: const EdgeInsets.only(top: 8),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: const Color(0xFFE2E8F0),
-                          style: BorderStyle.solid,
-                        ),
-                      ),
-                      child: Center(
-                        child: Text(
-                          'Disponible',
-                          style: GoogleFonts.poppins(
-                            fontSize: 13,
-                            color: const Color(0xFFCBD5E1),
-                          ),
-                        ),
-                      ),
-                    )
-                  : Column(
-                      children: citas
-                          .map((c) => _TarjetaCitaCalendario(cita: c))
-                          .toList(),
+          ExcludeSemantics(
+            child: Row(
+              children: [
+                for (final letra in ['L', 'M', 'X', 'J', 'V', 'S', 'D'])
+                  Expanded(
+                    child: Text(
+                      letra,
+                      textAlign: TextAlign.center,
+                      style: text.bodySmall,
                     ),
+                  ),
+              ],
             ),
+          ),
+          for (final semana in vm.semanas)
+            Row(
+              children: [
+                for (final dia in semana)
+                  Expanded(
+                    child: _Dia(
+                      dia: dia,
+                      seleccionado: dia == vm.fechaSeleccionada,
+                      deOtroMes: dia.month != vm.fechaSeleccionada.month,
+                      onTap: () => vm.cambiarFecha(dia, idNegocio),
+                    ),
+                  ),
+              ],
+            ),
+          TextButton.icon(
+            onPressed: vm.alternarVista,
+            icon: Icon(
+              vm.vistaMes
+                  ? Icons.expand_less_rounded
+                  : Icons.expand_more_rounded,
+            ),
+            label: Text(vm.vistaMes ? 'Ver semana' : 'Ver mes'),
           ),
         ],
       ),
@@ -370,153 +209,149 @@ class _FilaHora extends StatelessWidget {
   }
 }
 
-class _TarjetaCitaCalendario extends StatelessWidget {
-  final CalendarioCitaEntity cita;
+class _Dia extends StatelessWidget {
+  final DateTime dia;
+  final bool seleccionado;
+  final bool deOtroMes;
+  final VoidCallback onTap;
 
-  const _TarjetaCitaCalendario({required this.cita});
-
-  Color _colorEstado(String estado) {
-    switch (estado) {
-      case 'confirmada':
-        return const Color(0xFF16A34A);
-      case 'pendiente':
-        return const Color(0xFFF59E0B);
-      case 'en_curso':
-        return const Color(0xFF2563EB);
-      case 'completada':
-        return const Color(0xFF64748B);
-      default:
-        return const Color(0xFF64748B);
-    }
-  }
-
-  Color _bgEstado(String estado) {
-    switch (estado) {
-      case 'confirmada':
-        return const Color(0xFFDCFCE7);
-      case 'pendiente':
-        return const Color(0xFFFEF3C7);
-      case 'en_curso':
-        return const Color(0xFFDBEAFE);
-      case 'completada':
-        return const Color(0xFFF1F5F9);
-      default:
-        return const Color(0xFFF1F5F9);
-    }
-  }
-
-  String _labelEstado(String estado) {
-    switch (estado) {
-      case 'confirmada':
-        return 'Confirmado';
-      case 'pendiente':
-        return 'Pendiente';
-      case 'en_curso':
-        return 'En curso';
-      case 'completada':
-        return 'Completada';
-      default:
-        return estado;
-    }
-  }
+  const _Dia({
+    required this.dia,
+    required this.seleccionado,
+    required this.deOtroMes,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(top: 8, bottom: 4),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border(
-          left: BorderSide(color: _colorEstado(cita.estado), width: 4),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF2563EB).withOpacity(0.06),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          // Avatar cliente
-          CircleAvatar(
-            radius: 20,
-            backgroundColor: const Color(0xFFDBEAFE),
-            backgroundImage: cita.fotoCliente != null
-                ? NetworkImage(cita.fotoCliente!)
-                : null,
-            child: cita.fotoCliente == null
-                ? Text(
-                    cita.nombreCliente[0].toUpperCase(),
-                    style: GoogleFonts.poppins(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFF2563EB),
-                    ),
-                  )
-                : null,
-          ),
-          const SizedBox(width: 10),
+    final n = context.select((CitasAdminViewModel vm) => vm.citasDelDia(dia));
+    final hoy = DateTime.now();
+    final esHoy = dia == DateTime(hoy.year, hoy.month, hoy.day);
+    final color = seleccionado
+        ? Theme.of(context).colorScheme.onPrimary
+        : esHoy
+        ? AppColors.primary
+        : deOtroMes
+        ? AppColors.textSecondary
+        : AppColors.text;
 
-          // Info
-          Expanded(
+    return Semantics(
+      button: true,
+      selected: seleccionado,
+      label:
+          '${formatFechaRelativa(dia)}, '
+          '${n == 0 ? 'sin citas' : contarCitas(n)}',
+      excludeSemantics: true,
+      onTap: onTap,
+      child: Material(
+        color: seleccionado ? AppColors.primary : Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.md),
+          side: esHoy && !seleccionado
+              ? const BorderSide(color: AppColors.primary)
+              : BorderSide.none,
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 52),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  cita.nombreCliente,
-                  style: GoogleFonts.poppins(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: const Color(0xFF1E3A8A),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    '${dia.day}',
+                    style: Theme.of(
+                      context,
+                    ).textTheme.titleMedium?.copyWith(color: color),
                   ),
                 ),
-                Text(
-                  cita.servicioPrincipal,
-                  style: GoogleFonts.poppins(
-                    fontSize: 12,
-                    color: const Color(0xFF64748B),
+                // Punto: ese día hay citas.
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: n > 0 ? color : Colors.transparent,
                   ),
-                ),
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.access_time_outlined,
-                      size: 12,
-                      color: Color(0xFF94A3B8),
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      '${cita.hora} - ${cita.horaFin} AM',
-                      style: GoogleFonts.poppins(
-                        fontSize: 11,
-                        color: const Color(0xFF94A3B8),
-                      ),
-                    ),
-                  ],
                 ),
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
 
-          // Badge estado
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: _bgEstado(cita.estado),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Text(
-              _labelEstado(cita.estado),
-              style: GoogleFonts.poppins(
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-                color: _colorEstado(cita.estado),
+class _Hueco extends StatelessWidget {
+  final int minutos;
+  const _Hueco({required this.minutos});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(
+      top: AppSpacing.xs,
+      bottom: AppSpacing.md - AppSpacing.xs,
+    ),
+    child: Text(
+      '${formatDuracion(minutos)} sin citas',
+      textAlign: TextAlign.center,
+      style: Theme.of(context).textTheme.bodySmall,
+    ),
+  );
+}
+
+class _TarjetaAgenda extends StatelessWidget {
+  final CalendarioCitaEntity cita;
+  final int idNegocio;
+
+  const _TarjetaAgenda({required this.cita, required this.idNegocio});
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return AppCard(
+      onTap: () => abrirDetalleCita(context, cita.idCita, idNegocio),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.xs,
+            children: [
+              Text(
+                '${formatHora(cita.hora)} – ${formatHora(cita.horaFin)}',
+                style: text.titleSmall,
               ),
-            ),
+              StatusChip(cita.estado),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Row(
+            children: [
+              AvatarPersona(nombre: cita.nombreCliente, foto: cita.fotoCliente),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(cita.nombreCliente, style: text.titleSmall),
+                    Text(
+                      cita.servicioPrincipal,
+                      style: text.bodyMedium?.copyWith(
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
       ),

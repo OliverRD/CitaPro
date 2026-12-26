@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'core/theme/app_theme.dart';
 import 'domain/repositories/auth_repository.dart';
 import 'data/repositories/auth_repository_impl.dart';
 import 'domain/usecases/auth/login_usecase.dart';
@@ -61,7 +63,10 @@ class MyApp extends StatelessWidget {
       child: MaterialApp(
         title: 'CitaPro',
         debugShowCheckedModeBanner: false,
-        theme: ThemeData(useMaterial3: true, colorSchemeSeed: Colors.blue),
+        theme: AppTheme.light,
+        locale: const Locale('es'),
+        supportedLocales: const [Locale('es')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         home: const AuthSessionValidator(),
       ),
     );
@@ -107,13 +112,7 @@ class AuthSessionValidator extends StatelessWidget {
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Scaffold(
-            backgroundColor: Color(0xFFF8FAFC),
-            body: Center(
-              child: CircularProgressIndicator(
-                color: Color(0xFF4F46E5),
-                strokeWidth: 3,
-              ),
-            ),
+            body: Center(child: CircularProgressIndicator(strokeWidth: 3)),
           );
         }
 

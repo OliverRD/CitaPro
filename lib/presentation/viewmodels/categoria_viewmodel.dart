@@ -9,24 +9,34 @@ class CategoriaViewModel extends ChangeNotifier {
   CategoriaEntity? selectedCategoria;
   bool isLoading = false;
   String? error;
+  bool _disposed = false;
 
   Future<void> loadCategorias() async {
+    if (isLoading) return;
     isLoading = true;
+    error = null;
     notifyListeners();
 
     try {
       categorias = await _repository.getCategorias();
-      error = null;
     } catch (e) {
-      error = 'Error al cargar categorías';
+      debugPrint('Error al cargar categorías: ${e.runtimeType}');
+      error = 'No pudimos cargar las categorías';
     } finally {
       isLoading = false;
-      notifyListeners();
+      // La pantalla pudo cerrarse mientras llegaba la respuesta.
+      if (!_disposed) notifyListeners();
     }
   }
 
   void selectCategoria(CategoriaEntity categoria) {
     selectedCategoria = categoria;
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 }

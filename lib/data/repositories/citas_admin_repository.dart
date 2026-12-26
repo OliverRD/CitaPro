@@ -6,7 +6,7 @@ import 'package:flutter_application_1/data/models/cita_admin_model.dart';
 class CitasAdminRepository implements ICitasAdminRepository {
   final _supabase = Supabase.instance.client;
 
-  String get _select => '''
+  static const _select = '''
     id_cita, fecha_cita, hora, estado, total,
     motivo_cancelacion, hora_inicio_real, hora_fin_real,
     usuarios!citas_id_cliente_fkey(
@@ -34,9 +34,11 @@ class CitasAdminRepository implements ICitasAdminRepository {
       query = query.eq('estado', filtroEstado);
     }
 
+    // Descendente: si el servidor limita las filas, se pierden las más antiguas
+    // y no las próximas.
     final res = await query
-        .order('fecha_cita', ascending: true)
-        .order('hora', ascending: true);
+        .order('fecha_cita', ascending: false)
+        .order('hora', ascending: false);
 
     return (res as List).map((json) => CitaAdminModel.fromJson(json)).toList();
   }
@@ -52,46 +54,53 @@ class CitasAdminRepository implements ICitasAdminRepository {
   }
 
   @override
-  Future<void> confirmarCita(int idCita) async {
-    await _supabase
-        .from('citas')
-        .update({'estado': 'confirmada'})
-        .eq('id_cita', idCita);
-  }
+  Future<CitaAdminEntity?> confirmarCita(int idCita) =>
+      _cambiarEstado(idCita, desde: 'pendiente', a: 'confirmada');
 
   @override
-  Future<void> rechazarCita(int idCita, String motivo) async {
-    await _supabase
-        .from('citas')
-        .update({'estado': 'rechazada', 'motivo_cancelacion': motivo})
-        .eq('id_cita', idCita);
-  }
+  Future<CitaAdminEntity?> rechazarCita(int idCita, String motivo) =>
+      _cambiarEstado(
+        idCita,
+        desde: 'pendiente',
+        a: 'rechazada',
+        extra: {'motivo_cancelacion': motivo},
+      );
 
   @override
-  Future<void> iniciarCita(int idCita) async {
-    final horaStr = await _getHoraActual();
-    await _supabase
-        .from('citas')
-        .update({'estado': 'en_curso', 'hora_inicio_real': horaStr})
-        .eq('id_cita', idCita);
-  }
+  Future<CitaAdminEntity?> iniciarCita(int idCita) => _cambiarEstado(
+    idCita,
+    desde: 'confirmada',
+    a: 'en_curso',
+    extra: {'hora_inicio_real': _horaTexto(DateTime.now())},
+  );
 
   @override
-  Future<void> finalizarCita(int idCita) async {
-    final now = DateTime.now();
-    final horaStr =
-        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:00';
+  Future<CitaAdminEntity?> finalizarCita(int idCita, {DateTime? fin}) =>
+      _cambiarEstado(
+        idCita,
+        desde: 'en_curso',
+        a: 'completada',
+        extra: {'hora_fin_real': _horaTexto(fin ?? DateTime.now())},
+      );
 
-    await _supabase
+  /// El filtro por estado previo va en el propio update: si otra persona cambió
+  /// la cita antes, no se actualiza ninguna fila y se devuelve null.
+  Future<CitaAdminEntity?> _cambiarEstado(
+    int idCita, {
+    required String desde,
+    required String a,
+    Map<String, dynamic> extra = const {},
+  }) async {
+    final filas = await _supabase
         .from('citas')
-        .update({'estado': 'completada', 'hora_fin_real': horaStr})
-        .eq('id_cita', idCita);
+        .update({'estado': a, ...extra})
+        .eq('id_cita', idCita)
+        .eq('estado', desde)
+        .select(_select);
+    return filas.isEmpty ? null : CitaAdminModel.fromJson(filas.first);
   }
 
-  // Helper para obtener la hora actual como String
-  Future<String> _getHoraActual() async {
-    final now = DateTime.now();
-    return '${now.hour.toString().padLeft(2, '0')}:'
-        '${now.minute.toString().padLeft(2, '0')}:00';
-  }
+  String _horaTexto(DateTime t) =>
+      '${t.hour.toString().padLeft(2, '0')}:'
+      '${t.minute.toString().padLeft(2, '0')}:00';
 }

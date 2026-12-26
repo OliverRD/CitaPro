@@ -1,194 +1,303 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
-import 'package:flutter_application_1/presentation/viewmodels/dashboard_viewmodel.dart';
+import 'package:flutter_application_1/core/theme/app_theme.dart';
 import 'package:flutter_application_1/domain/usecases/dashboard_entity.dart';
+import 'package:flutter_application_1/presentation/viewmodels/citas_admin_viewmodel.dart';
+import 'package:flutter_application_1/presentation/viewmodels/dashboard_viewmodel.dart';
+import 'package:flutter_application_1/presentation/widgets/admin/admin_comunes.dart';
+import 'package:flutter_application_1/presentation/widgets/admin/formato_admin.dart';
+import 'package:flutter_application_1/presentation/widgets/admin/tarjeta_cita_admin.dart';
+import 'package:flutter_application_1/presentation/widgets/app_widgets.dart';
 
-class DashboardScreen extends StatefulWidget {
-  const DashboardScreen({super.key});
+/// Inicio del administrador: primero lo que hay que atender hoy, después el
+/// resto del día y las cifras.
+class DashboardScreen extends StatelessWidget {
+  /// Abre la pestaña Citas con el filtro indicado.
+  final ValueChanged<String>? onVerCitas;
+
+  const DashboardScreen({super.key, this.onVerCitas});
 
   @override
-  State<DashboardScreen> createState() => _DashboardScreenState();
+  Widget build(BuildContext context) => NegocioRequerido(
+    builder: (context, idNegocio) =>
+        _Inicio(idNegocio: idNegocio, onVerCitas: onVerCitas),
+  );
 }
 
-class _DashboardScreenState extends State<DashboardScreen> {
-  late DashboardViewModel _viewModel;
+class _Inicio extends StatelessWidget {
+  final int idNegocio;
+  final ValueChanged<String>? onVerCitas;
 
-  @override
-  void initState() {
-    super.initState();
-    _viewModel = DashboardViewModel();
-    _viewModel.cargarDashboard();
-  }
-
-  @override
-  void dispose() {
-    _viewModel.dispose();
-    super.dispose();
-  }
+  const _Inicio({required this.idNegocio, required this.onVerCitas});
 
   @override
   Widget build(BuildContext context) {
-    return ChangeNotifierProvider.value(
-      value: _viewModel,
-      child: Scaffold(
-        backgroundColor: const Color(0xFFEFF6FF),
-        floatingActionButton: FloatingActionButton(
-          backgroundColor: const Color(0xFF2563EB),
-          onPressed: () => _mostrarAccionesRapidas(context),
-          child: const Icon(Icons.add, color: Colors.white),
-        ),
-        body: Consumer<DashboardViewModel>(
-          builder: (context, vm, _) {
-            if (vm.isLoading) {
-              return const Center(
-                child: CircularProgressIndicator(color: Color(0xFF2563EB)),
-              );
-            }
+    final vm = context.watch<DashboardViewModel>();
+    final citasVM = context.watch<CitasAdminViewModel>();
+    Future<void> recargar() =>
+        Future.wait([vm.cargarDashboard(), citasVM.cargarCitas(idNegocio)]);
 
-            if (vm.error != null) {
-              return Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(
-                      Icons.error_outline,
-                      color: Colors.redAccent,
-                      size: 48,
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      vm.error!,
-                      style: GoogleFonts.poppins(color: Colors.redAccent),
-                    ),
-                    const SizedBox(height: 12),
-                    ElevatedButton(
-                      onPressed: vm.cargarDashboard,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF2563EB),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(30),
-                        ),
-                      ),
-                      child: Text(
-                        'Reintentar',
-                        style: GoogleFonts.poppins(color: Colors.white),
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            }
+    final ahora = DateTime.now();
+    final acciones = citasVM.requierenAccion(ahora);
+    final idsConAccion = {for (final c in acciones) c.idCita};
+    final siguientes = vm.proximasCitas
+        .where((c) => !idsConAccion.contains(c.idCita))
+        .toList();
+    final aviso =
+        (citasVM.cargado ? citasVM.aviso : null) ??
+        (vm.resumenIncompleto
+            ? 'Faltan datos del resumen. Revisa tu conexión.'
+            : null);
 
-            return SafeArea(
-              child: RefreshIndicator(
-                color: const Color(0xFF2563EB),
-                onRefresh: vm.cargarDashboard,
-                child: SingleChildScrollView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.all(20),
+    return Scaffold(
+      body: SafeArea(
+        child: RefreshIndicator(
+          onRefresh: recargar,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(AppSpacing.md),
+            children: [
+              _Encabezado(info: vm.adminInfo, hoy: ahora),
+              const SizedBox(height: AppSpacing.lg),
+              if (aviso != null) ...[
+                AvisoActualizacion(mensaje: aviso, onRetry: recargar),
+                const SizedBox(height: AppSpacing.lg),
+              ],
+
+              SectionTitle(
+                acciones.isEmpty
+                    ? 'Requieren acción'
+                    : 'Requieren acción (${acciones.length})',
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              if (citasVM.isLoading)
+                const CargandoAdmin(etiqueta: 'Cargando citas')
+              else if (!citasVM.cargado)
+                AppCard(
+                  child: MessageState.error(
+                    title: 'No pudimos cargar las citas',
+                    onRetry: recargar,
+                  ),
+                )
+              else ...[
+                if (acciones.isEmpty) const _TodoAlDia(),
+                for (final cita in acciones)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                    child: TarjetaCitaAdmin(
+                      cita: cita,
+                      idNegocio: idNegocio,
+                      conFecha: true,
+                    ),
+                  ),
+                if (onVerCitas != null)
+                  _OtrosDias(citasVM: citasVM, hoy: ahora, abrir: onVerCitas!),
+              ],
+
+              if (siguientes.isNotEmpty) ...[
+                const SizedBox(height: AppSpacing.lg),
+                const SectionTitle('Más tarde hoy'),
+                const SizedBox(height: AppSpacing.sm),
+                AppCard(
+                  padding: EdgeInsets.zero,
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _Encabezado(info: vm.adminInfo),
-                      const SizedBox(height: 24),
-                      _SeccionTitulo(
-                        titulo: 'Resumen del día',
-                        fecha: _fechaHoy(),
-                      ),
-                      const SizedBox(height: 12),
-                      _TarjetasResumen(resumen: vm.resumen),
-                      const SizedBox(height: 24),
-                      _TarjetaIngresos(ingresos: vm.resumen?.ingresosHoy ?? 0),
-                      const SizedBox(height: 24),
-                      _SeccionTitulo(titulo: 'Próximas citas'),
-                      const SizedBox(height: 12),
-                      _ListaProximasCitas(citas: vm.proximasCitas),
-                      const SizedBox(height: 24),
-                      _SeccionTitulo(titulo: 'Servicios populares'),
-                      const SizedBox(height: 12),
-                      _ServiciosPopulares(servicios: vm.serviciosPopulares),
-                      const SizedBox(height: 80),
+                      for (final (i, cita) in siguientes.indexed) ...[
+                        if (i > 0) const Divider(),
+                        _FilaProxima(cita: cita, idNegocio: idNegocio),
+                      ],
                     ],
                   ),
                 ),
-              ),
-            );
-          },
+              ],
+
+              if (vm.resumen case final resumen?) ...[
+                const SizedBox(height: AppSpacing.lg),
+                const SectionTitle('Resumen de hoy'),
+                const SizedBox(height: AppSpacing.sm),
+                _Resumen(resumen: resumen),
+              ],
+
+              if (vm.serviciosPopulares.isNotEmpty) ...[
+                const SizedBox(height: AppSpacing.lg),
+                const SectionTitle('Servicios más pedidos'),
+                const SizedBox(height: AppSpacing.sm),
+                AppCard(
+                  child: Column(
+                    children: [
+                      for (final s in vm.serviciosPopulares)
+                        _Cifra(s.nombre, contarCitas(s.totalCitas)),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );
   }
+}
 
-  String _fechaHoy() {
-    final now = DateTime.now();
-    const meses = [
-      'enero',
-      'febrero',
-      'marzo',
-      'abril',
-      'mayo',
-      'junio',
-      'julio',
-      'agosto',
-      'septiembre',
-      'octubre',
-      'noviembre',
-      'diciembre',
-    ];
-    return '${now.day} de ${meses[now.month - 1]}';
+class _Encabezado extends StatelessWidget {
+  final AdminInfoEntity? info;
+  final DateTime hoy;
+
+  const _Encabezado({required this.info, required this.hoy});
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final nombre = info?.nombre.trim() ?? '';
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  nombre.isEmpty ? 'Hola' : 'Hola, $nombre',
+                  style: text.headlineSmall,
+                ),
+              ),
+              Text(
+                formatFecha(hoy),
+                style: text.bodyMedium?.copyWith(
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (!textoMuyGrande(context)) ...[
+          const SizedBox(width: AppSpacing.md),
+          AvatarPersona(nombre: nombre, foto: info?.foto, radius: 24),
+        ],
+      ],
+    );
   }
+}
 
-  void _mostrarAccionesRapidas(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+class _TodoAlDia extends StatelessWidget {
+  const _TodoAlDia();
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return AppCard(
+      child: Row(
+        children: [
+          const Icon(Icons.task_alt_rounded, color: AppColors.success),
+          const SizedBox(width: AppSpacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Estás al día', style: text.titleSmall),
+                Text(
+                  'Ninguna cita de hoy necesita tu respuesta ahora.',
+                  style: text.bodyMedium?.copyWith(
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
-      builder: (_) => Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+    );
+  }
+}
+
+/// Accesos a lo que queda por resolver fuera de hoy.
+class _OtrosDias extends StatelessWidget {
+  final CitasAdminViewModel citasVM;
+  final DateTime hoy;
+  final ValueChanged<String> abrir;
+
+  const _OtrosDias({
+    required this.citasVM,
+    required this.hoy,
+    required this.abrir,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final pendientes = citasVM.pendientesDeOtrosDias(hoy);
+    final sinCerrar = citasVM.confirmadasSinCerrar(hoy);
+    final text = Theme.of(context).textTheme;
+
+    Widget fila(String texto, String filtro) => ListTile(
+      minTileHeight: 48,
+      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+      title: Text(
+        texto,
+        style: text.labelLarge?.copyWith(color: AppColors.primary),
+      ),
+      trailing: const Icon(
+        Icons.chevron_right_rounded,
+        color: AppColors.primary,
+      ),
+      onTap: () => abrir(filtro),
+    );
+
+    return Column(
+      children: [
+        if (pendientes > 0)
+          fila(
+            pendientes == 1
+                ? '1 solicitud de otro día por responder'
+                : '$pendientes solicitudes de otros días por responder',
+            'pendiente',
+          ),
+        if (sinCerrar > 0)
+          fila(
+            '${contarCitas(sinCerrar)} de días pasados sin cerrar',
+            'confirmada',
+          ),
+      ],
+    );
+  }
+}
+
+class _FilaProxima extends StatelessWidget {
+  final ProximaCitaEntity cita;
+  final int idNegocio;
+
+  const _FilaProxima({required this.cita, required this.idNegocio});
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return InkWell(
+      onTap: () => abrirDetalleCita(context, cita.idCita, idNegocio),
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.md),
+        child: Row(
           children: [
-            Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: const Color(0xFFCBD5E1),
-                borderRadius: BorderRadius.circular(2),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${formatHora(cita.hora)} · ${cita.cliente}',
+                    style: text.titleSmall,
+                  ),
+                  Text(
+                    cita.servicio,
+                    style: text.bodyMedium?.copyWith(
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ],
               ),
             ),
-            const SizedBox(height: 20),
-            Text(
-              'Acciones rápidas',
-              style: GoogleFonts.poppins(
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-                color: const Color(0xFF1E3A8A),
-              ),
+            const Icon(
+              Icons.chevron_right_rounded,
+              color: AppColors.textSecondary,
             ),
-            const SizedBox(height: 16),
-            _AccionRapida(
-              icon: Icons.add_circle_outline,
-              label: 'Agregar servicio',
-              onTap: () {},
-            ),
-            _AccionRapida(
-              icon: Icons.schedule_outlined,
-              label: 'Agregar horario',
-              onTap: () {},
-            ),
-            _AccionRapida(
-              icon: Icons.calendar_today_outlined,
-              label: 'Ver citas',
-              onTap: () {},
-            ),
-            _AccionRapida(
-              icon: Icons.settings_outlined,
-              label: 'Configurar negocio',
-              onTap: () {},
-            ),
-            const SizedBox(height: 8),
           ],
         ),
       ),
@@ -196,547 +305,48 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 }
 
-// ENCABEZADO
-class _Encabezado extends StatelessWidget {
-  final AdminInfoEntity? info;
-  const _Encabezado({this.info});
+class _Resumen extends StatelessWidget {
+  final ResumenDiaEntity resumen;
+  const _Resumen({required this.resumen});
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        CircleAvatar(
-          radius: 24,
-          backgroundColor: const Color(0xFFDBEAFE),
-          backgroundImage: info?.foto != null
-              ? NetworkImage(info!.foto!)
-              : null,
-          child: info?.foto == null
-              ? const Icon(
-                  Icons.person_outline,
-                  color: Color(0xFF2563EB),
-                  size: 26,
-                )
-              : null,
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Hola,',
-                style: GoogleFonts.poppins(
-                  fontSize: 13,
-                  color: const Color(0xFF64748B),
-                ),
-              ),
-              Text(
-                info?.nombre ?? 'Administrador',
-                style: GoogleFonts.poppins(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF1E3A8A),
-                ),
-              ),
-            ],
-          ),
-        ),
-        IconButton(
-          onPressed: () {},
-          icon: const Icon(
-            Icons.notifications_outlined,
-            color: Color(0xFF2563EB),
-            size: 28,
-          ),
-        ),
-      ],
+    return AppCard(
+      child: Column(
+        children: [
+          _Cifra('Citas de hoy', '${resumen.totalCitas}'),
+          _Cifra('Completadas', '${resumen.completadas}'),
+          _Cifra('Canceladas o rechazadas', '${resumen.canceladas}'),
+          _Cifra('Pagos recibidos', formatPrecio(resumen.ingresosHoy)),
+        ],
+      ),
     );
   }
 }
 
-// SECCIÓN TÍTULO
-class _SeccionTitulo extends StatelessWidget {
-  final String titulo;
-  final String? fecha;
-  const _SeccionTitulo({required this.titulo, this.fecha});
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(
-          titulo,
-          style: GoogleFonts.poppins(
-            fontSize: 16,
-            fontWeight: FontWeight.w700,
-            color: const Color(0xFF1E3A8A),
-          ),
-        ),
-        if (fecha != null)
-          Text(
-            fecha!,
-            style: GoogleFonts.poppins(
-              fontSize: 12,
-              color: const Color(0xFF64748B),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-// TARJETAS RESUMEN
-class _TarjetasResumen extends StatelessWidget {
-  final ResumenDiaEntity? resumen;
-  const _TarjetasResumen({this.resumen});
-
-  @override
-  Widget build(BuildContext context) {
-    return GridView.count(
-      crossAxisCount: 2,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      crossAxisSpacing: 12,
-      mainAxisSpacing: 12,
-      childAspectRatio: 1.6,
-      children: [
-        _TarjetaEstado(
-          label: 'Citas totales',
-          valor: '${resumen?.totalCitas ?? 0}',
-          icon: Icons.calendar_month_outlined,
-          iconColor: const Color(0xFF2563EB),
-          iconBg: const Color(0xFFDBEAFE),
-        ),
-        _TarjetaEstado(
-          label: 'Confirmadas',
-          valor: '${resumen?.confirmadas ?? 0}',
-          icon: Icons.check_circle_outline,
-          iconColor: const Color(0xFF16A34A),
-          iconBg: const Color(0xFFDCFCE7),
-        ),
-        _TarjetaEstado(
-          label: 'Pendientes',
-          valor: '${resumen?.pendientes ?? 0}',
-          icon: Icons.access_time_outlined,
-          iconColor: const Color(0xFFF59E0B),
-          iconBg: const Color(0xFFFEF3C7),
-        ),
-        _TarjetaEstado(
-          label: 'Canceladas',
-          valor: '${resumen?.canceladas ?? 0}',
-          icon: Icons.cancel_outlined,
-          iconColor: const Color(0xFFDC2626),
-          iconBg: const Color(0xFFFEE2E2),
-        ),
-      ],
-    );
-  }
-}
-
-class _TarjetaEstado extends StatelessWidget {
-  final String label;
+class _Cifra extends StatelessWidget {
+  final String etiqueta;
   final String valor;
-  final IconData icon;
-  final Color iconColor;
-  final Color iconBg;
 
-  const _TarjetaEstado({
-    required this.label,
-    required this.valor,
-    required this.icon,
-    required this.iconColor,
-    required this.iconBg,
-  });
+  const _Cifra(this.etiqueta, this.valor);
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF2563EB).withOpacity(0.06),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: iconBg,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(icon, color: iconColor, size: 20),
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    final text = Theme.of(context).textTheme;
+    return MergeSemantics(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+        child: SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: AppSpacing.md,
             children: [
-              Text(
-                valor,
-                style: GoogleFonts.poppins(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF1E3A8A),
-                ),
-              ),
-              Text(
-                label,
-                style: GoogleFonts.poppins(
-                  fontSize: 11,
-                  color: const Color(0xFF64748B),
-                ),
-              ),
+              Text(etiqueta, style: text.bodyMedium),
+              Text(valor, style: text.titleSmall),
             ],
           ),
-        ],
-      ),
-    );
-  }
-}
-
-// TARJETA INGRESOS
-class _TarjetaIngresos extends StatelessWidget {
-  final double ingresos;
-  const _TarjetaIngresos({required this.ingresos});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFF1D4ED8), Color(0xFF2563EB)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
         ),
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF2563EB).withOpacity(0.3),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Ingresos de hoy',
-            style: GoogleFonts.poppins(
-              fontSize: 13,
-              color: Colors.white.withOpacity(0.8),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'RD\$ ${ingresos.toStringAsFixed(2)}',
-            style: GoogleFonts.poppins(
-              fontSize: 28,
-              fontWeight: FontWeight.w700,
-              color: Colors.white,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.15),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.trending_up, color: Colors.white, size: 16),
-                const SizedBox(width: 4),
-                Text(
-                  'Pagos completados hoy',
-                  style: GoogleFonts.poppins(fontSize: 11, color: Colors.white),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// PRÓXIMAS CITAS
-class _ListaProximasCitas extends StatelessWidget {
-  final List<ProximaCitaEntity> citas;
-  const _ListaProximasCitas({required this.citas});
-
-  @override
-  Widget build(BuildContext context) {
-    if (citas.isEmpty) {
-      return Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Center(
-          child: Text(
-            'No hay citas próximas hoy',
-            style: GoogleFonts.poppins(
-              fontSize: 13,
-              color: const Color(0xFF94A3B8),
-            ),
-          ),
-        ),
-      );
-    }
-
-    return Column(
-      children: citas.map((cita) => _ItemCita(cita: cita)).toList(),
-    );
-  }
-}
-
-class _ItemCita extends StatelessWidget {
-  final ProximaCitaEntity cita;
-  const _ItemCita({required this.cita});
-
-  Color _colorEstado(String estado) {
-    switch (estado) {
-      case 'confirmada':
-        return const Color(0xFF16A34A);
-      case 'pendiente':
-        return const Color(0xFFF59E0B);
-      case 'cancelada':
-        return const Color(0xFFDC2626);
-      default:
-        return const Color(0xFF64748B);
-    }
-  }
-
-  Color _bgEstado(String estado) {
-    switch (estado) {
-      case 'confirmada':
-        return const Color(0xFFDCFCE7);
-      case 'pendiente':
-        return const Color(0xFFFEF3C7);
-      case 'cancelada':
-        return const Color(0xFFFEE2E2);
-      default:
-        return const Color(0xFFF1F5F9);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF2563EB).withOpacity(0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          Column(
-            children: [
-              Text(
-                cita.hora,
-                style: GoogleFonts.poppins(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: const Color(0xFF2563EB),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(width: 14),
-          Container(width: 1, height: 40, color: const Color(0xFFE2E8F0)),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  cita.servicio,
-                  style: GoogleFonts.poppins(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: const Color(0xFF1E3A8A),
-                  ),
-                ),
-                Text(
-                  cita.cliente,
-                  style: GoogleFonts.poppins(
-                    fontSize: 12,
-                    color: const Color(0xFF64748B),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(
-              color: _bgEstado(cita.estado),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Text(
-              cita.estado,
-              style: GoogleFonts.poppins(
-                fontSize: 11,
-                fontWeight: FontWeight.w500,
-                color: _colorEstado(cita.estado),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// SERVICIOS POPULARES
-class _ServiciosPopulares extends StatelessWidget {
-  final List<ServicioPopularEntity> servicios;
-  const _ServiciosPopulares({required this.servicios});
-
-  @override
-  Widget build(BuildContext context) {
-    if (servicios.isEmpty) {
-      return Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Center(
-          child: Text(
-            'Sin datos aún',
-            style: GoogleFonts.poppins(
-              fontSize: 13,
-              color: const Color(0xFF94A3B8),
-            ),
-          ),
-        ),
-      );
-    }
-
-    return GridView.count(
-      crossAxisCount: 2,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      crossAxisSpacing: 12,
-      mainAxisSpacing: 12,
-      childAspectRatio: 1.8,
-      children: servicios.map((s) => _TarjetaServicio(servicio: s)).toList(),
-    );
-  }
-}
-
-class _TarjetaServicio extends StatelessWidget {
-  final ServicioPopularEntity servicio;
-  const _TarjetaServicio({required this.servicio});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF2563EB).withOpacity(0.06),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Icon(Icons.star_outline, color: Color(0xFF2563EB), size: 20),
-          const SizedBox(height: 6),
-          Text(
-            servicio.nombre,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: GoogleFonts.poppins(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: const Color(0xFF1E3A8A),
-            ),
-          ),
-          Text(
-            '${servicio.totalCitas} citas',
-            style: GoogleFonts.poppins(
-              fontSize: 11,
-              color: const Color(0xFF64748B),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ACCIÓN RÁPIDA 
-class _AccionRapida extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  const _AccionRapida({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return ListTile(
-      onTap: () {
-        Navigator.pop(context);
-        onTap();
-      },
-      leading: Container(
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          color: const Color(0xFFDBEAFE),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Icon(icon, color: const Color(0xFF2563EB), size: 20),
-      ),
-      title: Text(
-        label,
-        style: GoogleFonts.poppins(
-          fontSize: 14,
-          fontWeight: FontWeight.w500,
-          color: const Color(0xFF1E3A8A),
-        ),
-      ),
-      trailing: const Icon(
-        Icons.arrow_forward_ios_rounded,
-        size: 14,
-        color: Color(0xFFCBD5E1),
       ),
     );
   }
